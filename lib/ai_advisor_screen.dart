@@ -29,6 +29,7 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
   int _flockAgeDays = 0;
   double _latestAvgWeightKg = 0.0;
   DateTime? _latestWeightDate;
+  bool _hasWeightSample = false;
   double _totalExpenses = 0.0;
   double _totalSales = 0.0;
 
@@ -83,7 +84,12 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
   }
 
   Future<void> _fetchBatchActualMetrics(String batchId) async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _latestAvgWeightKg = 0.0;
+      _latestWeightDate = null;
+      _hasWeightSample = false;
+    });
     try {
       // 1. Batch info
       final batchRes = await _supabase
@@ -186,22 +192,29 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
       _currentBirds =
           (_initialBirds + _addedBirds - _totalMortality - _birdsSold).clamp(0, 9999999);
 
-      // 4. Latest Average Weight (Meat & Layer)
+      // 4. Latest valid weight sample from Daily Records.
+      // A sample is optional; ignore empty/zero values and use the newest
+      // recorded session for this batch.
       final weightRes = await _supabase
-          .from('weekly_weights')
-          .select('average_weight_kg, weight_date')
+          .from('daily_records')
+          .select('avg_weight_kg, record_date')
           .eq('batch_id', batchId)
-          .order('weight_date', ascending: false)
+          .gt('avg_weight_kg', 0)
+          .order('record_date', ascending: false)
           .limit(1);
 
       if (weightRes.isNotEmpty) {
-        _latestAvgWeightKg = (weightRes.first['average_weight_kg'] as num?)?.toDouble() ?? 0.0;
-        if (weightRes.first['weight_date'] != null) {
-          _latestWeightDate = DateTime.tryParse(weightRes.first['weight_date'].toString());
-        }
+        final latestWeight = weightRes.first;
+        _latestAvgWeightKg =
+            (latestWeight['avg_weight_kg'] as num?)?.toDouble() ?? 0.0;
+        _latestWeightDate = DateTime.tryParse(
+          (latestWeight['record_date'] ?? '').toString(),
+        );
+        _hasWeightSample = _latestAvgWeightKg > 0;
       } else {
         _latestAvgWeightKg = 0.0;
         _latestWeightDate = null;
+        _hasWeightSample = false;
       }
 
       // 5. Total Expenses (chick cost + expenses)
@@ -283,15 +296,19 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
     final double amountToRecover = netUnrecovered > 0 ? netUnrecovered : 0.0;
 
     // Meat / Broiler Metrics
-    final double totalLiveWeightKg = _currentBirds * _latestAvgWeightKg;
-    final double breakEvenWeightKg = (_currentBirds > 0 && _negotiatingPrice > 0)
-        ? (amountToRecover / (_currentBirds * _negotiatingPrice))
-        : 0.0;
+    final double totalLiveWeightKg =
+        _hasWeightSample ? _currentBirds * _latestAvgWeightKg : 0.0;
+    final double breakEvenWeightKg =
+        (_currentBirds > 0 && _negotiatingPrice > 0)
+            ? (amountToRecover / (_currentBirds * _negotiatingPrice))
+            : 0.0;
     final double breakEvenPerKg = totalLiveWeightKg > 0
         ? (amountToRecover / totalLiveWeightKg)
         : 0.0;
     final double meatValuation = totalLiveWeightKg * _negotiatingPrice;
-    final double meatRunningProfitLoss = meatValuation - netUnrecovered;
+    final double meatRunningProfitLoss = _hasWeightSample
+        ? meatValuation - netUnrecovered
+        : 0.0;
 
     // Layer Metrics
     final double breakEvenPerEgg = _totalEggsCollected > 0
@@ -356,6 +373,7 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
                       // 4. Financials & Break-Even Card
                       _buildBreakEvenAndValuationCard(
                         isLayer: isLayer,
+                        hasWeightSample: _hasWeightSample,
                         breakEvenPerKg: breakEvenPerKg,
                         breakEvenWeightKg: breakEvenWeightKg,
                         breakEvenPerEgg: breakEvenPerEgg,
@@ -540,7 +558,7 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
         borderRadius: BorderRadius.circular(14),
         boxShadow: [
           BoxShadow(
-            color: colors.accent.withValues(alpha: 0.25),
+            color: colors.accent.withOpacity(0.25),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
@@ -561,7 +579,7 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: colors.onAccent.withValues(alpha: 0.2),
+                color: colors.onAccent.withOpacity(0.2),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(Icons.auto_awesome, color: colors.warning, size: 22),
@@ -585,7 +603,7 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
                         ? 'Analyzes first laying age, egg break-even & flock health'
                         : 'Analyzes weight standards, break-even price & profit margins',
                     style: TextStyle(
-                      color: colors.onAccent.withValues(alpha: 0.85),
+                      color: colors.onAccent.withOpacity(0.85),
                       fontSize: 11,
                     ),
                   ),
@@ -630,7 +648,8 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
               child: _buildMetricTile(
                 title: 'Live Birds',
                 value: '$_currentBirds / $_initialBirds',
-                sub: 'Mort: $_totalMortality (${mortPercent.toStringAsFixed(1)}%)${_birdsSold > 0 ? ' | Sold: $_birdsSold' : ''}',
+                sub: 'Mort: $_totalMortality (${mortPercent.toStringAsFixed(1)}%)' +
+                    (_birdsSold > 0 ? ' | Sold: $_birdsSold' : ''),
                 icon: Icons.pets,
                 color: colors.info,
               ),
@@ -647,10 +666,12 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
                     )
                   : _buildMetricTile(
                       title: 'Avg Weight',
-                      value: '${_latestAvgWeightKg.toStringAsFixed(2)} kg',
+                      value: _hasWeightSample
+                          ? '${_latestAvgWeightKg.toStringAsFixed(2)} kg'
+                          : '—',
                       sub: _latestWeightDate != null
                           ? DateFormat('dd MMM').format(_latestWeightDate!)
-                          : 'No weight logged',
+                          : 'Add sample in Daily Records',
                       icon: Icons.scale_outlined,
                       color: colors.warning,
                     ),
@@ -683,8 +704,12 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
                     )
                   : _buildMetricTile(
                       title: 'Standing Biomass',
-                      value: '${totalLiveWeightKg.toStringAsFixed(0)} kg',
-                      sub: '$_currentBirds live birds',
+                      value: _hasWeightSample
+                          ? '${totalLiveWeightKg.toStringAsFixed(0)} kg'
+                          : '—',
+                      sub: _hasWeightSample
+                          ? '$_currentBirds live birds'
+                          : 'Add sample in Daily Records',
                       icon: Icons.fitness_center,
                       color: colors.accent,
                     ),
@@ -706,9 +731,9 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: color.withOpacity(0.08),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.2)),
+        border: Border.all(color: color.withOpacity(0.2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -749,6 +774,7 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
 
   Widget _buildBreakEvenAndValuationCard({
     required bool isLayer,
+    required bool hasWeightSample,
     required double breakEvenPerKg,
     required double breakEvenWeightKg,
     required double breakEvenPerEgg,
@@ -795,7 +821,9 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
                 Text(
                   isLayer
                       ? 'TK ${breakEvenPerEgg.toStringAsFixed(2)} / pc'
-                      : 'TK ${breakEvenPerKg.toStringAsFixed(2)} / kg',
+                      : hasWeightSample
+                          ? 'TK ${breakEvenPerKg.toStringAsFixed(2)} / kg'
+                          : '— (Add weight sample)',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -830,7 +858,9 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
             Text(
               isLayer
                   ? 'Total expenses divided by collected eggs to date.'
-                  : 'Target weight per bird needed to break even at current negotiating price.',
+                  : hasWeightSample
+                      ? 'Break-even cost per kg uses the latest Daily Records weight sample.'
+                      : 'Add a weight sample in Daily Records to calculate break-even cost per kg.', 
               style: TextStyle(fontSize: 11, color: colors.muted),
             ),
             const SizedBox(height: 16),
@@ -899,7 +929,21 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
             const SizedBox(height: 14),
 
             // Financial Status Banner
-            if (!isLayer)
+            if (!isLayer && !hasWeightSample)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: colors.infoSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: colors.info),
+                ),
+                child: Text(
+                  'Add a weight sample in Daily Records to estimate current flock value and profit/loss.',
+                  style: TextStyle(fontSize: 12, color: colors.inkAlt),
+                ),
+              )
+            else if (!isLayer)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
@@ -1003,8 +1047,8 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
     // 2. Production Type specifics
     if (!isLayer) {
       // Meat advice
-      if (_latestAvgWeightKg == 0.0) {
-        adviceList.add('⚖️ No weight log found. Log weekly weight in "Average Weight" screen to compute live biomass & break-even accurately.');
+      if (!_hasWeightSample || _latestAvgWeightKg <= 0) {
+        adviceList.add('⚖️ No weight sample found. Please add a weight sample in Daily Records to calculate live biomass and break-even accurately.');
       } else if (_negotiatingPrice > 0 && _negotiatingPrice < breakEvenPerKg) {
         final gap = (breakEvenPerKg - _negotiatingPrice).toStringAsFixed(1);
         adviceList.add('⚠️ Price Alert: Current negotiating price is TK $gap/kg below break-even! Consider holding or negotiating closer to TK ${breakEvenPerKg.toStringAsFixed(0)}/kg.');
