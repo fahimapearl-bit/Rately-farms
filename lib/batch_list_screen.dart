@@ -21,9 +21,14 @@ class BatchListScreenNew extends StatefulWidget {
 
 class _BatchListScreenNewState extends State<BatchListScreenNew> {
   final client = Supabase.instance.client;
+  final service = BatchSharingService(Supabase.instance.client);
   List<Map<String, dynamic>> batches = [];
   // batchId -> 'owner' | 'edit' | 'expenses' | 'sales' | 'view'
   Map<String, String> permissions = {};
+  Map<String, String> ownerNames = {};
+  Map<String, int> sharedCounts = {};
+  Map<String, int> pendingCounts = {};
+  List<BatchInvite> invites = [];
   bool loading = true;
   String selectedFilter = 'All'; // 'All', 'Active', 'Closed'
 
@@ -42,10 +47,20 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
       // Owned batches + batches assigned to this account (RLS-scoped).
       final access = await loadAccessibleBatches(client);
 
+      // Invitations waiting for this account's answer (best effort).
+      var inv = <BatchInvite>[];
+      try {
+        inv = await service.listInvitations();
+      } catch (_) {}
+
       if (!mounted) return;
       setState(() {
         batches = access.batches;
         permissions = access.permissions;
+        ownerNames = access.ownerNames;
+        sharedCounts = access.sharedCounts;
+        pendingCounts = access.pendingCounts;
+        invites = inv;
       });
     } catch (e) {
       if (mounted) {
@@ -58,6 +73,174 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
       if (mounted) setState(() => loading = false);
     }
   }
+
+  void _snack(String msg, {bool error = false}) {
+    if (!mounted) return;
+    final colors = context.colors;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: error ? colors.error : colors.brand,
+      ),
+    );
+  }
+
+  Future<void> acceptInvite(BatchInvite inv) async {
+    try {
+      await service.acceptInvite(inv.batchId);
+      await loadBatches();
+      _snack('You can now access "${inv.batchName}"');
+    } catch (e) {
+      _snack('Accept failed: $e', error: true);
+    }
+  }
+
+  Future<void> declineInvite(BatchInvite inv) async {
+    final ok = await _confirm(
+      'Decline invitation?',
+      'You will not get access to "${inv.batchName}".',
+      'Decline',
+    );
+    if (ok != true) return;
+    try {
+      await service.leaveBatch(inv.batchId);
+      await loadBatches();
+      _snack('Invitation declined');
+    } catch (e) {
+      _snack('Decline failed: $e', error: true);
+    }
+  }
+
+  Future<void> confirmLeaveBatch(Map<String, dynamic> batch) async {
+    final ok = await _confirm(
+      'Leave batch?',
+      'You will lose access to "${batch['name']}". The owner can invite you again.',
+      'Leave',
+    );
+    if (ok != true) return;
+    try {
+      await service.leaveBatch(batch['id'].toString());
+      await loadBatches();
+      _snack('You left the batch');
+    } catch (e) {
+      _snack('Leave failed: $e', error: true);
+    }
+  }
+
+  Future<bool?> _confirm(String title, String message, String action) {
+    final colors = context.colors;
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: colors.warning),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _permText(String p) {
+    switch (p) {
+      case 'edit':
+        return 'Can edit';
+      case 'expenses':
+        return 'Expenses';
+      case 'sales':
+        return 'Sales';
+      default:
+        return 'View only';
+    }
+  }
+
+  Widget _infoChip(dynamic colors, IconData icon, String text,
+      {bool warn = false}) {
+    final c = warn ? colors.warning : colors.brand;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: c),
+          const SizedBox(width: 4),
+          Text(text,
+              style: TextStyle(
+                  color: c, fontWeight: FontWeight.bold, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInvites(dynamic colors) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+        constraints: const BoxConstraints(maxHeight: 280),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 4),
+              child: Text(
+                'Invitations (${invites.length})',
+                style: TextStyle(
+                    fontWeight: FontWeight.bold, color: colors.warning),
+              ),
+            ),
+            for (final inv in invites)
+              Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: colors.warning),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${inv.ownerName ?? 'An account'} invited you to '
+                        '"${inv.batchName}"',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      Text('Access: ${inv.permissionLabel}',
+                          style:
+                              TextStyle(color: colors.muted, fontSize: 12)),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () => declineInvite(inv),
+                            child: const Text('Decline'),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                                backgroundColor: colors.brand),
+                            onPressed: () => acceptInvite(inv),
+                            child: const Text('Accept'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
 
   Future<void> addBirdsToBatch(Map<String, dynamic> batch, AddBirdsResult result) async {
     try {
@@ -87,7 +270,8 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
         'source': result.source,
       });
 
-      // batches.additional_birds is re-synced by the DB trigger sync_batch_additional_birds().
+      // batches.additional_birds is re-synced by the DB trigger
+      // sync_batch_additional_birds().
       await loadBatches();
 
       if (mounted) {
@@ -145,7 +329,7 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
               TextFormField(
                 controller: qtyCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Number of birds *',
                   hintText: '100',
                 ),
@@ -382,6 +566,7 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
               },
             ),
           ),
+          if (invites.isNotEmpty) _buildInvites(colors),
           Expanded(
             child: loading
                 ? const Center(child: CircularProgressIndicator())
@@ -394,7 +579,12 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
                         itemBuilder: (context, index) {
                           final batch = filteredBatches[index];
                           final isActive = (batch['status'] ?? 'Active') == 'Active';
-                          final isOwner = permissions[batch['id'].toString()] == 'owner';
+                          final batchKey = batch['id'].toString();
+                          final perm = permissions[batchKey] ?? 'view';
+                          final isOwner = perm == 'owner';
+                          final sharedN = sharedCounts[batchKey] ?? 0;
+                          final pendingN = pendingCounts[batchKey] ?? 0;
+                          final ownerName = ownerNames[batchKey];
 
                           return Card(
                             elevation: 1.5,
@@ -405,6 +595,7 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
                                       Expanded(
                                         child: Text(
@@ -413,55 +604,6 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
                                         ),
                                       ),
                                       _buildStatusChip(batch),
-                                      if (isOwner) ...[
-                                        const SizedBox(width: 4),
-                                        PopupMenuButton<String>(
-                                          icon: Icon(Icons.more_vert, color: colors.muted),
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(),
-                                          tooltip: 'Batch options',
-                                          onSelected: (val) {
-                                            if (val == 'close') confirmCloseBatch(batch);
-                                            if (val == 'reopen') updateBatchStatus(batch['id'].toString(), 'Active');
-                                            if (val == 'delete') deleteBatch(batch);
-                                          },
-                                          itemBuilder: (context) => [
-                                            if (isActive)
-                                              PopupMenuItem(
-                                                value: 'close',
-                                                child: Row(
-                                                  children: [
-                                                    Icon(Icons.check_box_outlined, size: 20, color: colors.warning),
-                                                    const SizedBox(width: 10),
-                                                    const Text('Close Batch'),
-                                                  ],
-                                                ),
-                                              )
-                                            else
-                                              PopupMenuItem(
-                                                value: 'reopen',
-                                                child: Row(
-                                                  children: [
-                                                    Icon(Icons.replay, size: 20, color: colors.brand),
-                                                    const SizedBox(width: 10),
-                                                    const Text('Re-open Batch'),
-                                                  ],
-                                                ),
-                                              ),
-                                            const PopupMenuDivider(),
-                                            PopupMenuItem(
-                                              value: 'delete',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.delete_outline, size: 20, color: colors.error),
-                                                  const SizedBox(width: 10),
-                                                  Text('Delete Batch', style: TextStyle(color: colors.error)),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
                                     ],
                                   ),
                                   const SizedBox(height: 8),
@@ -471,17 +613,52 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
                                   Text('Started: ${batch['start_date'] ?? '-'}'),
                                   if (!isActive && batch['closed_date'] != null)
                                     Text('Closed: ${batch['closed_date']}', style: TextStyle(color: colors.muted)),
-                                  if (isOwner) ...[
-                                    const Divider(height: 20),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.end,
-                                      children: [
+                                  if (isOwner && (sharedN + pendingN) > 0)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          if (sharedN > 0)
+                                            _infoChip(colors, Icons.group,
+                                                'Shared with $sharedN'),
+                                          if (pendingN > 0)
+                                            _infoChip(colors, Icons.hourglass_empty,
+                                                '$pendingN pending',
+                                                warn: true),
+                                        ],
+                                      ),
+                                    ),
+                                  if (!isOwner)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          _infoChip(colors, Icons.person,
+                                              'Assigned to you · ${_permText(perm)}'),
+                                          if (ownerName != null)
+                                            _infoChip(colors, Icons.badge_outlined,
+                                                'Owner: $ownerName'),
+                                        ],
+                                      ),
+                                    ),
+                                  const Divider(height: 16),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      if (!isOwner)
+                                        OutlinedButton.icon(
+                                          icon: Icon(Icons.logout, size: 16, color: colors.warning),
+                                          label: Text('Leave', style: TextStyle(color: colors.warning)),
+                                          onPressed: () => confirmLeaveBatch(batch),
+                                        ),
+                                      if (isOwner) ...[
                                         OutlinedButton.icon(
                                           icon: Icon(Icons.group_add, size: 16, color: colors.brand),
                                           label: Text('Assign', style: TextStyle(color: colors.brand)),
-                                          style: OutlinedButton.styleFrom(
-                                            side: BorderSide(color: colors.brand),
-                                          ),
                                           onPressed: () async {
                                             await Navigator.push(
                                               context,
@@ -495,21 +672,39 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
                                             loadBatches();
                                           },
                                         ),
-                                        if (isActive) ...[
-                                          const SizedBox(width: 10),
-                                          FilledButton.icon(
-                                            icon: const Icon(Icons.add_circle_outline, size: 16),
-                                            label: const Text('Add Birds'),
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: colors.brand,
-                                              foregroundColor: colors.onBrand,
-                                            ),
-                                            onPressed: () => showAddBirdsDialog(batch),
-                                          ),
-                                        ],
+                                        const SizedBox(width: 8),
                                       ],
-                                    ),
-                                  ],
+                                      if (isActive && isOwner) ...[
+                                        OutlinedButton.icon(
+                                          icon: Icon(Icons.add_circle_outline, size: 16, color: colors.brand),
+                                          label: Text('Add Birds', style: TextStyle(color: colors.brand)),
+                                          onPressed: () => showAddBirdsDialog(batch),
+                                        ),
+                                        const SizedBox(width: 8),
+                                      ],
+                                      // Close / re-open / delete: OWNER ONLY.
+                                      // RLS enforces this even if the button shows.
+                                      if (isOwner) ...[
+                                        if (isActive)
+                                          OutlinedButton.icon(
+                                            icon: Icon(Icons.check_box_outlined, size: 16, color: colors.warning),
+                                            label: Text('Close Batch', style: TextStyle(color: colors.warning)),
+                                            onPressed: () => confirmCloseBatch(batch),
+                                          )
+                                        else
+                                          OutlinedButton.icon(
+                                            icon: Icon(Icons.replay, size: 16, color: colors.brand),
+                                            label: Text('Re-open', style: TextStyle(color: colors.brand)),
+                                            onPressed: () => updateBatchStatus(batch['id'].toString(), 'Active'),
+                                          ),
+                                        const SizedBox(width: 8),
+                                        IconButton(
+                                          icon: Icon(Icons.delete_outline, color: colors.error),
+                                          onPressed: () => deleteBatch(batch),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),

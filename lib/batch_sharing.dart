@@ -1,11 +1,11 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Account-to-account batch sharing.
+/// Account-to-account batch sharing with invitations.
 ///
 /// A batch always belongs to its creator (`batches.user_id` = owner). The
-/// owner can assign OTHER accounts to individual batches with per-user
-/// permission flags stored in `batch_members`. There is no owner/manager/
-/// worker hierarchy — every assignment is direct account → batch.
+/// owner can invite OTHER accounts to individual batches with per-user
+/// permission flags stored in `batch_members`. An invited account sees
+/// NOTHING until it accepts (`batch_members.status` = 'accepted').
 ///
 /// Permission model (mirrors `batch_members` flags and the RLS policies):
 ///   * owner            — full control; only the owner can delete records,
@@ -19,6 +19,9 @@ class BatchAccess {
   BatchAccess({
     required this.batches,
     required this.permissions,
+    this.ownerNames = const {},
+    this.sharedCounts = const {},
+    this.pendingCounts = const {},
   });
 
   /// Merged owned + shared batch rows (ordered by start_date desc).
@@ -26,6 +29,15 @@ class BatchAccess {
 
   /// batchId -> 'owner' | 'edit' | 'expenses' | 'sales' | 'view'
   final Map<String, String> permissions;
+
+  /// batchId -> owner's name (only for batches shared WITH this account).
+  final Map<String, String> ownerNames;
+
+  /// batchId -> accounts that accepted (owner side).
+  final Map<String, int> sharedCounts;
+
+  /// batchId -> accounts that have not accepted yet (owner side).
+  final Map<String, int> pendingCounts;
 
   static String permissionOf(Map<String, dynamic> member) {
     if (member['can_edit_records'] == true) return 'edit';
@@ -38,8 +50,20 @@ class BatchAccess {
       permissions.values.any((p) => p == 'owner');
 }
 
+String describePermissions({
+  required bool records,
+  required bool expenses,
+  required bool sales,
+}) {
+  final parts = <String>[];
+  if (records) parts.add('Records');
+  if (expenses) parts.add('Expenses');
+  if (sales) parts.add('Sales');
+  return parts.isEmpty ? 'View only' : parts.join(' + ');
+}
+
 /// Loads every batch the signed-in account can access:
-/// batches they own plus batches assigned to them via batch_members.
+/// batches they own plus batches they have ACCEPTED via batch_members.
 Future<BatchAccess> loadAccessibleBatches(SupabaseClient client) async {
   final user = client.auth.currentUser;
   if (user == null) throw Exception('User not logged in');
@@ -54,11 +78,18 @@ Future<BatchAccess> loadAccessibleBatches(SupabaseClient client) async {
         .from('batch_members')
         .select('batch_id, can_view, can_edit_records, can_add_expenses, '
             'can_edit_sales, batches(*)')
-        .eq('user_id', user.id),
+        .eq('user_id', user.id)
+        .eq('status', 'accepted'),
+    // Invitations I sent (owner side) -> counts for the "Shared with" chips.
+    client
+        .from('batch_members')
+        .select('batch_id, status')
+        .eq('invited_by', user.id),
   ]);
 
   final ownedRows = List<Map<String, dynamic>>.from(results[0] as List);
   final memberRows = List<Map<String, dynamic>>.from(results[1] as List);
+  final sentRows = List<Map<String, dynamic>>.from(results[2] as List);
 
   final merged = <String, Map<String, dynamic>>{};
   final perms = <String, String>{};
@@ -69,6 +100,7 @@ Future<BatchAccess> loadAccessibleBatches(SupabaseClient client) async {
     perms[id] = 'owner';
   }
   for (final m in memberRows) {
+    if (m['batches'] == null) continue;
     final batch = Map<String, dynamic>.from(m['batches'] as Map);
     final id = batch['id'].toString();
     if (!merged.containsKey(id)) {
@@ -77,10 +109,67 @@ Future<BatchAccess> loadAccessibleBatches(SupabaseClient client) async {
     }
   }
 
+  final shared = <String, int>{};
+  final pending = <String, int>{};
+  for (final r in sentRows) {
+    final id = r['batch_id'].toString();
+    if (r['status'] == 'accepted') {
+      shared[id] = (shared[id] ?? 0) + 1;
+    } else {
+      pending[id] = (pending[id] ?? 0) + 1;
+    }
+  }
+
+  // Owner names for batches shared with me (best effort; never blocks loading).
+  final ownerNames = <String, String>{};
+  if (memberRows.isNotEmpty) {
+    try {
+      final rows = await client.rpc('my_shared_batch_owners');
+      for (final r in (rows as List)) {
+        final m = Map<String, dynamic>.from(r as Map);
+        final name = m['owner_name']?.toString();
+        if (name != null && name.isNotEmpty) {
+          ownerNames[m['batch_id'].toString()] = name;
+        }
+      }
+    } catch (_) {}
+  }
+
   final list = merged.values.toList()
     ..sort((a, b) => (b['start_date'] ?? '').toString()
         .compareTo((a['start_date'] ?? '').toString()));
-  return BatchAccess(batches: list, permissions: perms);
+  return BatchAccess(
+    batches: list,
+    permissions: perms,
+    ownerNames: ownerNames,
+    sharedCounts: shared,
+    pendingCounts: pending,
+  );
+}
+
+/// An invitation sent to the signed-in account that is not accepted yet.
+class BatchInvite {
+  final String batchId;
+  final String batchName;
+  final String? ownerName;
+  final bool canEditRecords;
+  final bool canAddExpenses;
+  final bool canEditSales;
+
+  BatchInvite({
+    required this.batchId,
+    required this.batchName,
+    this.ownerName,
+    required this.canEditRecords,
+    required this.canAddExpenses,
+    required this.canEditSales,
+  });
+
+  String get permissionLabel => describePermissions(
+        records: canEditRecords,
+        expenses: canAddExpenses,
+        sales: canEditSales,
+      );
 }
 
 class BatchMemberInfo {
@@ -89,6 +178,7 @@ class BatchMemberInfo {
   final bool canEditRecords;
   final bool canAddExpenses;
   final bool canEditSales;
+  final String status; // 'pending' | 'accepted'
   final String? fullName;
   final String? mobileNumber;
 
@@ -98,20 +188,22 @@ class BatchMemberInfo {
     required this.canEditRecords,
     required this.canAddExpenses,
     required this.canEditSales,
+    this.status = 'accepted',
     this.fullName,
     this.mobileNumber,
   });
 
-  String get permissionLabel {
-    if (canEditRecords && canAddExpenses) return 'Records + Expenses';
-    if (canEditRecords) return 'Edit records';
-    if (canAddExpenses) return 'Expenses only';
-    if (canEditSales) return 'Sales only';
-    return 'View only';
-  }
+  bool get isPending => status != 'accepted';
+
+  String get permissionLabel => describePermissions(
+        records: canEditRecords,
+        expenses: canAddExpenses,
+        sales: canEditSales,
+      );
 }
 
-/// Owner-side management of a batch's assignments.
+/// Owner-side management of a batch's assignments, plus the assignee-side
+/// accept / decline / leave actions.
 class BatchSharingService {
   BatchSharingService(this._client);
   final SupabaseClient _client;
@@ -127,6 +219,7 @@ class BatchSharingService {
               canEditRecords: r['can_edit_records'] == true,
               canAddExpenses: r['can_add_expenses'] == true,
               canEditSales: r['can_edit_sales'] == true,
+              status: (r['status'] ?? 'accepted').toString(),
               fullName: r['full_name']?.toString(),
               mobileNumber: r['mobile_number']?.toString(),
             ))
@@ -153,6 +246,9 @@ class BatchSharingService {
     return list.isEmpty ? null : list.first;
   }
 
+  /// Creates a PENDING invitation. `status` is deliberately not sent: the
+  /// database default is 'pending' and RLS rejects anything else, and an
+  /// already-accepted member keeps their status when the owner re-saves.
   Future<void> addMember({
     required String batchId,
     required String userId,
@@ -189,6 +285,7 @@ class BatchSharingService {
         .eq('user_id', userId);
   }
 
+  /// Owner: cancels a pending invitation or removes an accepted account.
   Future<void> removeMember({
     required String batchId,
     required String userId,
@@ -198,5 +295,31 @@ class BatchSharingService {
         .delete()
         .eq('batch_id', batchId)
         .eq('user_id', userId);
+  }
+
+  // ---- Assignee side ----------------------------------------------------
+
+  Future<List<BatchInvite>> listInvitations() async {
+    final rows = await _client.rpc('my_batch_invitations');
+    return (rows as List)
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .map((r) => BatchInvite(
+              batchId: r['batch_id'].toString(),
+              batchName: (r['batch_name'] ?? 'Batch').toString(),
+              ownerName: r['owner_name']?.toString(),
+              canEditRecords: r['can_edit_records'] == true,
+              canAddExpenses: r['can_add_expenses'] == true,
+              canEditSales: r['can_edit_sales'] == true,
+            ))
+        .toList();
+  }
+
+  Future<void> acceptInvite(String batchId) async {
+    await _client.rpc('accept_batch_invite', params: {'p_batch_id': batchId});
+  }
+
+  /// Decline a pending invitation, or leave a batch already accepted.
+  Future<void> leaveBatch(String batchId) async {
+    await _client.rpc('leave_batch', params: {'p_batch_id': batchId});
   }
 }

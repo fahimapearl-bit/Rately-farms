@@ -4,8 +4,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_colors.dart';
 import 'batch_sharing.dart';
 
-/// Owner-only screen: assign other accounts to ONE batch and control what
-/// each account can do. Direct account → batch assignment, no hierarchy.
+/// Owner-only screen: invite other accounts to ONE batch and control what
+/// each account can do. The invited account must accept before it can see
+/// anything. Direct account → batch assignment, no hierarchy.
 class BatchShareScreen extends StatefulWidget {
   const BatchShareScreen({
     super.key,
@@ -28,11 +29,17 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
   List<BatchMemberInfo> members = [];
   bool loading = true;
 
-  // Toggles for the account being added / edited.
+  // Toggles for the NEW account being invited.
   bool canEditRecords = false;
   bool canAddExpenses = false;
   bool canEditSales = false;
-  String? editingUserId; // null = adding a new account
+
+  // Separate toggles for the member being edited (so the two forms
+  // never change each other's checkboxes).
+  bool editRecords = false;
+  bool editExpenses = false;
+  bool editSales = false;
+  String? editingUserId; // null = not editing anyone
 
   @override
   void initState() {
@@ -94,6 +101,11 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
         _snack('You already own this batch', error: true);
         return;
       }
+      if (members.any((m) => m.userId == userId)) {
+        _snack('Already invited — use the edit icon to change permissions',
+            error: true);
+        return;
+      }
       await service.addMember(
         batchId: widget.batchId,
         userId: userId,
@@ -107,10 +119,11 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
         canAddExpenses = false;
         canEditSales = false;
       });
-      _snack('Assigned to ${account['full_name'] ?? email}');
+      _snack('Invitation sent to ${account['full_name'] ?? email}. '
+          'They must accept before they can see this batch.');
       await loadMembers();
     } catch (e) {
-      _snack('Assign failed: $e', error: true);
+      _snack('Invite failed: $e', error: true);
     }
   }
 
@@ -119,9 +132,9 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
       await service.updateMember(
         batchId: widget.batchId,
         userId: m.userId,
-        canEditRecords: canEditRecords,
-        canAddExpenses: canAddExpenses,
-        canEditSales: canEditSales,
+        canEditRecords: editRecords,
+        canAddExpenses: editExpenses,
+        canEditSales: editSales,
       );
       if (!mounted) return;
       setState(() => editingUserId = null);
@@ -138,7 +151,7 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
         batchId: widget.batchId,
         userId: m.userId,
       );
-      _snack('Access removed');
+      _snack(m.isPending ? 'Invitation cancelled' : 'Access removed');
       await loadMembers();
     } catch (e) {
       _snack('Remove failed: $e', error: true);
@@ -148,9 +161,9 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
   void startEdit(BatchMemberInfo m) {
     setState(() {
       editingUserId = m.userId;
-      canEditRecords = m.canEditRecords;
-      canAddExpenses = m.canAddExpenses;
-      canEditSales = m.canEditSales;
+      editRecords = m.canEditRecords;
+      editExpenses = m.canAddExpenses;
+      editSales = m.canEditSales;
     });
   }
 
@@ -164,7 +177,7 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('Assign an account to this batch',
+                Text('Invite an account to this batch',
                     style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
                 TextField(
@@ -208,29 +221,12 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
                   Card(
                     child: editingUserId == m.userId
                         ? _editTile(colors, m)
-                        : ListTile(
-                            title: Text(m.fullName ?? m.userId.substring(0, 8)),
-                            subtitle: Text(m.mobileNumber ?? m.permissionLabel),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Chip(label: Text(m.permissionLabel)),
-                                IconButton(
-                                  icon: const Icon(Icons.edit),
-                                  onPressed: () => startEdit(m),
-                                ),
-                                IconButton(
-                                  icon: Icon(Icons.delete_outline,
-                                      color: colors.error),
-                                  onPressed: () => removeMember(m),
-                                ),
-                              ],
-                            ),
-                          ),
+                        : _memberTile(colors, m),
                   ),
                 const SizedBox(height: 24),
                 Text(
-                  'Note: assigned accounts can never delete records or close / '
+                  'The invited account sees nothing until it accepts. '
+                  'Assigned accounts can never delete records or close / '
                   'delete this batch — only you (the owner) can. This is '
                   'enforced in the database, not just hidden in the app.',
                   style: TextStyle(color: colors.muted, fontSize: 12),
@@ -239,6 +235,58 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
             ),
     );
   }
+
+  Widget _statusChip(dynamic colors, bool pending) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: pending ? colors.warningSoft : colors.successSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: pending ? colors.warning : colors.brand),
+        ),
+        child: Text(
+          pending ? 'Pending — not accepted yet' : 'Accepted',
+          style: TextStyle(
+            color: pending ? colors.warning : colors.brand,
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
+          ),
+        ),
+      );
+
+  Widget _memberTile(dynamic colors, BatchMemberInfo m) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(m.fullName ?? m.userId.substring(0, 8),
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  if (m.mobileNumber != null && m.mobileNumber!.isNotEmpty)
+                    Text(m.mobileNumber!,
+                        style: TextStyle(color: colors.muted, fontSize: 12)),
+                  const SizedBox(height: 2),
+                  Text(m.permissionLabel,
+                      style: TextStyle(color: colors.muted, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  _statusChip(colors, m.isPending),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Edit permissions',
+              icon: const Icon(Icons.edit),
+              onPressed: () => startEdit(m),
+            ),
+            IconButton(
+              tooltip: m.isPending ? 'Cancel invitation' : 'Remove access',
+              icon: Icon(Icons.delete_outline, color: colors.error),
+              onPressed: () => removeMember(m),
+            ),
+          ],
+        ),
+      );
 
   Widget _editTile(dynamic colors, BatchMemberInfo m) => Padding(
         padding: const EdgeInsets.all(12),
@@ -250,20 +298,20 @@ class _BatchShareScreenState extends State<BatchShareScreen> {
             CheckboxListTile(
               dense: true,
               title: const Text('Can edit daily records & weights'),
-              value: canEditRecords,
-              onChanged: (v) => setState(() => canEditRecords = v ?? false),
+              value: editRecords,
+              onChanged: (v) => setState(() => editRecords = v ?? false),
             ),
             CheckboxListTile(
               dense: true,
               title: const Text('Can add expenses'),
-              value: canAddExpenses,
-              onChanged: (v) => setState(() => canAddExpenses = v ?? false),
+              value: editExpenses,
+              onChanged: (v) => setState(() => editExpenses = v ?? false),
             ),
             CheckboxListTile(
               dense: true,
               title: const Text('Can edit sales'),
-              value: canEditSales,
-              onChanged: (v) => setState(() => canEditSales = v ?? false),
+              value: editSales,
+              onChanged: (v) => setState(() => editSales = v ?? false),
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
