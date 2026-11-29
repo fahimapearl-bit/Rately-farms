@@ -647,62 +647,103 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
                                     ),
                                   const Divider(height: 16),
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    crossAxisAlignment: CrossAxisAlignment.center,
                                     children: [
-                                      if (!isOwner)
-                                        OutlinedButton.icon(
-                                          icon: Icon(Icons.logout, size: 16, color: colors.warning),
-                                          label: Text('Leave', style: TextStyle(color: colors.warning)),
-                                          onPressed: () => confirmLeaveBatch(batch),
+                                      // Front: the everyday actions. Wrap lets them
+                                      // flow to a second line on narrow screens.
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (!isOwner)
+                                              OutlinedButton.icon(
+                                                icon: Icon(Icons.logout, size: 16, color: colors.warning),
+                                                label: Text('Leave', style: TextStyle(color: colors.warning)),
+                                                onPressed: () => confirmLeaveBatch(batch),
+                                              ),
+                                            if (isOwner)
+                                              OutlinedButton.icon(
+                                                icon: Icon(Icons.group_add, size: 16, color: colors.brand),
+                                                label: Text('Assign', style: TextStyle(color: colors.brand)),
+                                                onPressed: () async {
+                                                  await Navigator.push(
+                                                    context,
+                                                    MaterialPageRoute(
+                                                      builder: (_) => BatchShareScreen(
+                                                        batchId: batch['id'].toString(),
+                                                        batchName: (batch['name'] ?? 'Batch').toString(),
+                                                      ),
+                                                    ),
+                                                  );
+                                                  loadBatches();
+                                                },
+                                              ),
+                                            if (isActive && isOwner)
+                                              OutlinedButton.icon(
+                                                icon: Icon(Icons.add_circle_outline, size: 16, color: colors.brand),
+                                                label: Text('Add Birds', style: TextStyle(color: colors.brand)),
+                                                onPressed: () => showAddBirdsDialog(batch),
+                                              ),
+                                          ],
                                         ),
-                                      if (isOwner) ...[
-                                        OutlinedButton.icon(
-                                          icon: Icon(Icons.group_add, size: 16, color: colors.brand),
-                                          label: Text('Assign', style: TextStyle(color: colors.brand)),
-                                          onPressed: () async {
-                                            await Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) => BatchShareScreen(
-                                                  batchId: batch['id'].toString(),
-                                                  batchName: (batch['name'] ?? 'Batch').toString(),
+                                      ),
+                                      // Right side: Close / Re-open / Delete behind a
+                                      // three-dots menu. OWNER ONLY (RLS enforces it
+                                      // even if the menu were shown).
+                                      if (isOwner)
+                                        PopupMenuButton<String>(
+                                          tooltip: 'More',
+                                          icon: Icon(Icons.more_vert, color: colors.muted),
+                                          onSelected: (v) {
+                                            switch (v) {
+                                              case 'close':
+                                                confirmCloseBatch(batch);
+                                                break;
+                                              case 'reopen':
+                                                updateBatchStatus(batch['id'].toString(), 'Active');
+                                                break;
+                                              case 'delete':
+                                                deleteBatch(batch);
+                                                break;
+                                            }
+                                          },
+                                          itemBuilder: (_) => <PopupMenuEntry<String>>[
+                                            if (isActive)
+                                              PopupMenuItem<String>(
+                                                value: 'close',
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.check_box_outlined, size: 18, color: colors.warning),
+                                                    const SizedBox(width: 12),
+                                                    const Text('Close Batch'),
+                                                  ],
+                                                ),
+                                              )
+                                            else
+                                              PopupMenuItem<String>(
+                                                value: 'reopen',
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.replay, size: 18, color: colors.brand),
+                                                    const SizedBox(width: 12),
+                                                    const Text('Re-open'),
+                                                  ],
                                                 ),
                                               ),
-                                            );
-                                            loadBatches();
-                                          },
+                                            const PopupMenuDivider(),
+                                            PopupMenuItem<String>(
+                                              value: 'delete',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.delete_outline, size: 18, color: colors.error),
+                                                  const SizedBox(width: 12),
+                                                  Text('Delete', style: TextStyle(color: colors.error)),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 8),
-                                      ],
-                                      if (isActive && isOwner) ...[
-                                        OutlinedButton.icon(
-                                          icon: Icon(Icons.add_circle_outline, size: 16, color: colors.brand),
-                                          label: Text('Add Birds', style: TextStyle(color: colors.brand)),
-                                          onPressed: () => showAddBirdsDialog(batch),
-                                        ),
-                                        const SizedBox(width: 8),
-                                      ],
-                                      // Close / re-open / delete: OWNER ONLY.
-                                      // RLS enforces this even if the button shows.
-                                      if (isOwner) ...[
-                                        if (isActive)
-                                          OutlinedButton.icon(
-                                            icon: Icon(Icons.check_box_outlined, size: 16, color: colors.warning),
-                                            label: Text('Close Batch', style: TextStyle(color: colors.warning)),
-                                            onPressed: () => confirmCloseBatch(batch),
-                                          )
-                                        else
-                                          OutlinedButton.icon(
-                                            icon: Icon(Icons.replay, size: 16, color: colors.brand),
-                                            label: Text('Re-open', style: TextStyle(color: colors.brand)),
-                                            onPressed: () => updateBatchStatus(batch['id'].toString(), 'Active'),
-                                          ),
-                                        const SizedBox(width: 8),
-                                        IconButton(
-                                          icon: Icon(Icons.delete_outline, color: colors.error),
-                                          onPressed: () => deleteBatch(batch),
-                                        ),
-                                      ],
                                     ],
                                   ),
                                 ],
