@@ -538,20 +538,22 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
       }
     } catch (_) {}
 
-    // Last recorded average weight.
+    // Last recorded average weight (from daily_records — single source of truth).
     try {
       if (_avgWeightCtrl.text.trim().isEmpty) {
         final w = await _supabase
-            .from('weekly_weights')
-            .select('average_weight_kg, sample_count, weight_date')
+            .from('daily_records')
+            .select('avg_weight_kg, sample_size, record_date')
             .eq('batch_id', batchId)
-            .order('weight_date', ascending: false)
+            .not('avg_weight_kg', 'is', null)
+            .gt('avg_weight_kg', 0)
+            .order('record_date', ascending: false)
             .limit(1);
         final list = List<Map<String, dynamic>>.from(w);
         if (list.isNotEmpty && mounted) {
-          final kg = _num(list.first['average_weight_kg']);
+          final kg = _num(list.first['avg_weight_kg']);
           if (kg > 0) _avgWeightCtrl.text = kg.toStringAsFixed(3);
-          final sc = _int(list.first['sample_count']);
+          final sc = _int(list.first['sample_size']);
           if (sc > 0) _sampleSizeCtrl.text = sc.toString();
         }
       }

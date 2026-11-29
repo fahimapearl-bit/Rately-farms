@@ -8,6 +8,7 @@ import 'poultry_standards.dart';
 
 import 'app_colors.dart';
 import 'batch_sharing.dart';
+import 'daily_record_screen.dart';
 
 class AverageWeightScreen extends StatefulWidget {
   /// Opens directly on this batch (passed from the Daily Records screen).
@@ -21,37 +22,19 @@ class AverageWeightScreen extends StatefulWidget {
 
 class _AverageWeightScreenState extends State<AverageWeightScreen> {
   final SupabaseClient _supabase = Supabase.instance.client;
-  final DateFormat _dateFormat = DateFormat('yyyy-MM-dd');
-  final DateFormat _displayFormat = DateFormat('dd MMM, yyyy');
 
   bool _isLoading = true;
-  bool _isSaving = false;
   List<Map<String, dynamic>> _batches = [];
   Map<String, dynamic>? _selectedBatch;
 
-  // Form Controllers
-  DateTime _entryDate = DateTime.now();
-  final TextEditingController _weightGramsController = TextEditingController();
-  final TextEditingController _sampleCountController = TextEditingController(
-    text: '10',
-  );
-  final TextEditingController _remarksController = TextEditingController();
-
-  // History weights
+  // Weight history loaded from daily_records (rows that have avg_weight_kg).
+  // Normalized to: id, weight_date, average_weight_kg, sample_count, remarks
   List<Map<String, dynamic>> _weightHistory = [];
 
   @override
   void initState() {
     super.initState();
     _loadBatches();
-  }
-
-  @override
-  void dispose() {
-    _weightGramsController.dispose();
-    _sampleCountController.dispose();
-    _remarksController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadBatches() async {
@@ -110,21 +93,43 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
     }
   }
 
+  /// Loads weight samples from daily_records (single source of truth).
+  /// Only rows that have a positive avg_weight_kg are included.
+  /// Fields are normalized so the rest of the UI can keep using
+  /// weight_date / average_weight_kg / sample_count.
   Future<void> _loadWeightHistory(String batchId) async {
     try {
       final data = await _supabase
-          .from('weekly_weights')
-          .select()
+          .from('daily_records')
+          .select(
+            'id, record_date, avg_weight_kg, sample_size, remarks, session',
+          )
           .eq('batch_id', batchId)
-          .order('weight_date', ascending: true);
+          .not('avg_weight_kg', 'is', null)
+          .gt('avg_weight_kg', 0)
+          .order('record_date', ascending: true);
+
+      final List<Map<String, dynamic>> normalized = [];
+      for (final row in List<Map<String, dynamic>>.from(data)) {
+        final kg = double.tryParse('${row['avg_weight_kg'] ?? 0}') ?? 0;
+        if (kg <= 0) continue;
+        normalized.add({
+          'id': row['id'],
+          'weight_date': row['record_date'],
+          'average_weight_kg': kg,
+          'sample_count': row['sample_size'] ?? 0,
+          'remarks': row['remarks'],
+          'session': row['session'],
+        });
+      }
 
       if (mounted) {
         setState(() {
-          _weightHistory = List<Map<String, dynamic>>.from(data);
+          _weightHistory = normalized;
         });
       }
     } catch (e) {
-      debugPrint('Error loading weights: $e');
+      debugPrint('Error loading weights from daily_records: $e');
     }
   }
 
@@ -134,95 +139,17 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
     return diff < 1 ? 1 : diff;
   }
 
-  Future<void> _saveWeightEntry() async {
-    if (_selectedBatch == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an active batch first')),
-      );
-      return;
-    }
-
-    final gramsText = _weightGramsController.text.trim();
-    final sampleText = _sampleCountController.text.trim();
-
-    if (gramsText.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter average weight in grams')),
-      );
-      return;
-    }
-
-    final double? grams = double.tryParse(gramsText);
-    if (grams == null || grams <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid weight')),
-      );
-      return;
-    }
-
-    final int sampleCount = int.tryParse(sampleText) ?? 1;
-    final double weightKg = grams / 1000.0;
-    final user = _supabase.auth.currentUser;
-
-    if (user == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('User not authenticated')));
-      return;
-    }
-
-    setState(() => _isSaving = true);
-    try {
-      final payload = {
-        'user_id': user.id,
-        'batch_id': _selectedBatch!['id'],
-        'weight_date': _dateFormat.format(_entryDate),
-        'sample_count': sampleCount,
-        'average_weight_kg': double.parse(weightKg.toStringAsFixed(3)),
-        'remarks': _remarksController.text.trim().isEmpty
-            ? null
-            : _remarksController.text.trim(),
-      };
-
-      await _supabase.from('weekly_weights').insert(payload);
-
-      if (mounted) {
-        final colors = context.colors;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Saved: ${grams.toStringAsFixed(0)} g (${weightKg.toStringAsFixed(3)} kg)',
-            ),
-            backgroundColor: colors.brand,
-          ),
-        );
-        _weightGramsController.clear();
-        _remarksController.clear();
-        _loadWeightHistory(_selectedBatch!['id']);
-      }
-    } catch (e) {
-      if (mounted) {
-        final colors = context.colors;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save: $e'),
-            backgroundColor: colors.error,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  Future<void> _deleteEntry(String id) async {
+  /// Clears the weight fields on a daily_records row (does not delete the
+  /// whole daily entry — feed / mortality / eggs stay intact).
+  Future<void> _clearWeightOnRecord(String id) async {
     final colors = context.colors;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Weight Record?'),
+        title: const Text('Clear Weight Sample?'),
         content: const Text(
-          'This will remove the selected weight entry permanently.',
+          'This will remove the average weight from this daily record. '
+          'Feed, mortality and other data on the same day will stay.',
         ),
         actions: [
           TextButton(
@@ -235,7 +162,7 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
               foregroundColor: colors.card,
             ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
+            child: const Text('Clear Weight'),
           ),
         ],
       ),
@@ -244,24 +171,46 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
     if (confirmed != true) return;
 
     try {
-      await _supabase.from('weekly_weights').delete().eq('id', id);
+      await _supabase
+          .from('daily_records')
+          .update({
+            'avg_weight_kg': null,
+            'sample_size': null,
+          })
+          .eq('id', id);
       if (_selectedBatch != null) {
         _loadWeightHistory(_selectedBatch!['id']);
       }
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Record deleted')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Weight sample cleared')),
+        );
       }
     } catch (e) {
       if (mounted) {
-        final colors = context.colors;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Delete error: $e'),
+            content: Text('Could not clear weight: $e'),
             backgroundColor: colors.error,
           ),
         );
       }
+    }
+  }
+
+  Future<void> _openDailyRecords() async {
+    if (_selectedBatch == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DailyRecordPageNew(
+          initialBatchId: _selectedBatch!['id']?.toString(),
+        ),
+      ),
+    );
+    // Refresh after returning — user may have added/edited a weight.
+    if (_selectedBatch != null && mounted) {
+      _loadWeightHistory(_selectedBatch!['id']);
     }
   }
 
@@ -313,7 +262,7 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
                     const SizedBox(height: 14),
                     _buildGrowthChartCard(),
                     const SizedBox(height: 14),
-                    _buildNewEntryCard(),
+                    _buildAddWeightCta(),
                     const SizedBox(height: 14),
                     _buildHistoryList(),
                     const SizedBox(height: 24),
@@ -698,7 +647,7 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
               ),
               const SizedBox(height: 2),
               Text(
-                'Log at least 1 record to see the growth trajectory graph.',
+                'Add a weight sample in Daily Records to see the growth chart.',
                 style: TextStyle(color: colors.muted, fontSize: 11),
               ),
             ],
@@ -852,13 +801,9 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
     );
   }
 
-  Widget _buildNewEntryCard() {
+  /// CTA: weight entry now lives only in Daily Records.
+  Widget _buildAddWeightCta() {
     final colors = context.colors;
-    final gramsVal = double.tryParse(_weightGramsController.text.trim()) ?? 0;
-    final kgPreview = gramsVal > 0
-        ? (gramsVal / 1000.0).toStringAsFixed(3)
-        : '0.000';
-
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -885,161 +830,30 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(
-                  Icons.add_circle_outline,
+                  Icons.edit_note_rounded,
                   color: colors.brand,
                   size: 16,
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                'LOG NEW AVERAGE WEIGHT',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: colors.ink,
-                  letterSpacing: 0.5,
-                ),
-              ),
-              const Spacer(),
-              if (gramsVal > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.brandSoft,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '= $kgPreview kg',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: colors.brand,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // Row 1: Date & Sample Size
-          Row(
-            children: [
               Expanded(
-                flex: 3,
-                child: InkWell(
-                  onTap: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: _entryDate,
-                      firstDate: DateTime(2020),
-                      lastDate: DateTime.now().add(const Duration(days: 1)),
-                    );
-                    if (picked != null) setState(() => _entryDate = picked);
-                  },
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: colors.line),
-                      borderRadius: BorderRadius.circular(10),
-                      color: colors.surfaceAlt,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.calendar_today,
-                          size: 15,
-                          color: colors.brand,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _displayFormat.format(_entryDate),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _sampleCountController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: 'Sample Birds',
-                    labelStyle: TextStyle(fontSize: 12, color: colors.inkAlt),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 10,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    filled: true,
-                    fillColor: colors.surfaceAlt,
+                child: Text(
+                  'ADD / EDIT WEIGHT SAMPLE',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: colors.ink,
+                    letterSpacing: 0.5,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          // Row 2: Weight Grams
-          TextField(
-            controller: _weightGramsController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: 'Average Weight (in Grams)*',
-              hintText: 'e.g. 450, 850, 1200',
-              labelStyle: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: colors.brand,
-              ),
-              suffixText: 'grams',
-              suffixStyle: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: colors.brand,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              filled: true,
-              fillColor: colors.surfaceAlt,
-            ),
-          ),
-          const SizedBox(height: 10),
-          // Row 3: Remarks
-          TextField(
-            controller: _remarksController,
-            decoration: InputDecoration(
-              labelText: 'Remarks / Notes (optional)',
-              hintText: 'e.g. Cobb 500, Uniformity good',
-              labelStyle: TextStyle(fontSize: 12, color: colors.inkAlt),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              filled: true,
-              fillColor: colors.surfaceAlt,
-            ),
+          const SizedBox(height: 8),
+          Text(
+            'Weight is recorded inside Daily Records together with feed, '
+            'mortality and costs. Open Daily Records to add or update a sample.',
+            style: TextStyle(fontSize: 12, color: colors.muted, height: 1.35),
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -1054,20 +868,11 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
                 ),
                 elevation: 1,
               ),
-              onPressed: _isSaving ? null : _saveWeightEntry,
-              icon: _isSaving
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colors.card,
-                      ),
-                    )
-                  : const Icon(Icons.cloud_upload_outlined, size: 18),
-              label: Text(
-                _isSaving ? 'Saving...' : 'Save Average Weight',
-                style: const TextStyle(
+              onPressed: _selectedBatch == null ? null : _openDailyRecords,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text(
+                'Open Daily Records',
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1140,8 +945,9 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
               padding: const EdgeInsets.symmetric(vertical: 20),
               child: Center(
                 child: Text(
-                  'No weigh-in logs recorded yet.',
+                  'No weight samples yet. Add them from Daily Records.',
                   style: TextStyle(color: colors.muted, fontSize: 12),
+                  textAlign: TextAlign.center,
                 ),
               ),
             )
@@ -1251,8 +1057,9 @@ class _AverageWeightScreenState extends State<AverageWeightScreen> {
                           size: 18,
                           color: colors.error,
                         ),
+                        tooltip: 'Clear weight sample',
                         onPressed: id.isNotEmpty
-                            ? () => _deleteEntry(id)
+                            ? () => _clearWeightOnRecord(id)
                             : null,
                       ),
                     ],
