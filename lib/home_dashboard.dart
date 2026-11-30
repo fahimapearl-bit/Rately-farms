@@ -12,6 +12,7 @@ import 'cloud_summary_screens.dart';
 import 'market_price_screen.dart';
 import 'layer_performance_screen.dart';
 import 'layer_snapshot_card.dart';
+import 'performance_fcr_report_screen.dart';
 
 import 'app_colors.dart';
 
@@ -272,6 +273,18 @@ class HomeDashboardPage extends StatelessWidget {
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const ExpenseScreenNew()),
+                ),
+              ),
+              _DashboardItem(
+                title: "Performance & FCR",
+                subtitle: "Standard vs Actual + Feed cost",
+                icon: Icons.analytics_outlined,
+                color: colors.purple,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PerformanceFcrReportScreen(),
+                  ),
                 ),
               ),
               _DashboardItem(
