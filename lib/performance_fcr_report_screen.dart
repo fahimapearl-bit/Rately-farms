@@ -1,4 +1,7 @@
 // lib/performance_fcr_report_screen.dart
+// Usage: Push this screen with an optional initialBatchId to pre-select a batch.
+// Requires: app_colors.dart, batch_sharing.dart, poultry_standards.dart, sales_screen.dart
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -172,13 +175,13 @@ class _PerformanceFcrReportScreenState
     }
 
     final interp = interpolateWeight(points, DateTime.now());
-    final currentAvgKg = interp?.kg ?? 0; // <-- fixed: .kg not .weightKg
+    final currentAvgKg = interp?.kg ?? 0;
 
     final cat = '${b['production_category'] ?? ''}'.toLowerCase();
     final startWeightKg = cat.contains('sonali') ? 0.032 : 0.042;
 
     final totalBirds = _i(b['initial_birds']) + _additionalBirds(b);
-    final liveBirds = totalBirds; // simplified; can refine later with mortality
+    final liveBirds = totalBirds;
 
     final totalGainKg = (currentAvgKg - startWeightKg) * liveBirds;
     if (totalGainKg <= 0 || totalFeedKg <= 0) return null;
@@ -220,7 +223,8 @@ class _PerformanceFcrReportScreenState
                       padding: const EdgeInsets.all(16),
                       children: [
                         DropdownButtonFormField<String>(
-                          initialValue: _selectedBatchId,
+                          // FIX: was "initialValue" → correct param is "value"
+                          value: _selectedBatchId,
                           decoration: InputDecoration(
                             labelText: 'Batch নির্বাচন করুন',
                             border: OutlineInputBorder(
@@ -269,7 +273,8 @@ class _PerformanceFcrReportScreenState
     return [
       Card(
         color: colors.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -306,8 +311,8 @@ class _PerformanceFcrReportScreenState
                     const SizedBox(width: 8),
                     const Text(
                       'FCR Comparison',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
@@ -351,12 +356,16 @@ class _PerformanceFcrReportScreenState
                         ),
                       ),
                       const SizedBox(height: 4),
+                      // FIX: broken string interpolation → proper Dart template
                       Text(
-                        'Difference: \( {fcrEval.diff >= 0 ? '+' : ''} \){fcrEval.diff.toStringAsFixed(2)}  •  ${fcrEval.benchmarkName}',
+                        'Difference: ${fcrEval.diff >= 0 ? '+' : ''}${fcrEval.diff.toStringAsFixed(2)}  •  ${fcrEval.benchmarkName}',
                         style: TextStyle(fontSize: 12, color: colors.muted),
                       ),
                       const SizedBox(height: 6),
-                      Text(fcrEval.advice, style: const TextStyle(fontSize: 13)),
+                      Text(
+                        fcrEval.advice,
+                        style: const TextStyle(fontSize: 13),
+                      ),
                     ],
                   ),
                 ),
@@ -380,8 +389,8 @@ class _PerformanceFcrReportScreenState
                     const SizedBox(width: 8),
                     const Text(
                       'Feed Cost Analysis',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
@@ -414,6 +423,9 @@ class _PerformanceFcrReportScreenState
         ),
       ] else
         Card(
+          color: colors.card,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Text(
@@ -437,7 +449,8 @@ class _PerformanceFcrReportScreenState
         children: [
           Text(
             label,
-            style: TextStyle(fontSize: 12, color: color.withValues(alpha: 0.9)),
+            style: TextStyle(
+                fontSize: 12, color: color.withValues(alpha: 0.9)),
           ),
           const SizedBox(height: 4),
           Text(
