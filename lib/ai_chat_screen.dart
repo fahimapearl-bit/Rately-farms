@@ -1,13 +1,14 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_colors.dart';
+import 'supabase_config.dart';
 
 /// AI Chat Room: answers use only real recorded batch data (no forecasts).
-/// Calls our own Supabase Edge Function `ai-advisor` (Gemini, SSE streaming).
+/// Calls Supabase Edge Function `ai-advisor` (Gemini, SSE streaming).
 class AiChatScreen extends StatefulWidget {
   final String batchId;
   final String batchName;
@@ -18,15 +19,15 @@ class AiChatScreen extends StatefulWidget {
 }
 
 class _AiChatScreenState extends State<AiChatScreen> {
-  /// Supabase Edge Function (deploy: `supabase functions deploy ai-advisor`).
-  /// Keep the project ref in sync with supabase_config.dart.
-  static const _endpoint =
-      'https://buwclqpzihxrcoaotxbw.supabase.co/functions/v1/ai-advisor';
+  // Use SupabaseConfig dynamically instead of hardcoding URL
+  static String get _endpoint =>
+      '${SupabaseConfig.url}/functions/v1/ai-advisor';
 
   final _supabase = Supabase.instance.client;
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final List<Map<String, dynamic>> _msgs = [];
+  http.Client? _activeClient;
   bool _loading = true;
   bool _sending = false;
 
@@ -43,6 +44,15 @@ class _AiChatScreenState extends State<AiChatScreen> {
     _loadHistory();
   }
 
+  @override
+  void dispose() {
+    // Cancel any active network client and dispose controllers to prevent memory leaks
+    _activeClient?.close();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadHistory() async {
     try {
       final res = await _supabase
@@ -50,6 +60,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
           .select('role, content, created_at')
           .eq('batch_id', widget.batchId)
           .order('created_at', ascending: true);
+
+      if (!mounted) return;
       _msgs
         ..clear()
         ..addAll(List<Map<String, dynamic>>.from(res));
@@ -61,9 +73,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
   }
 
   Future<void> _save(String role, String content) async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
     try {
       await _supabase.from('ai_chat_messages').insert({
-        'user_id': _supabase.auth.currentUser!.id,
+        'user_id': user.id,
         'batch_id': widget.batchId,
         'role': role,
         'content': content,
@@ -76,11 +90,13 @@ class _AiChatScreenState extends State<AiChatScreen> {
   Future<void> _send(String text) async {
     final q = text.trim();
     if (q.isEmpty || _sending) return;
+
     final token = _supabase.auth.currentSession?.accessToken;
     if (token == null) {
       _snack('Please log in again.');
       return;
     }
+
     final history = _msgs
         .where((m) => m['role'] == 'user' || m['role'] == 'assistant')
         .toList()
@@ -90,6 +106,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
         .reversed
         .map((m) => {'role': m['role'], 'content': m['content']})
         .toList();
+
     _input.clear();
     setState(() {
       _sending = true;
@@ -99,25 +116,33 @@ class _AiChatScreenState extends State<AiChatScreen> {
     _toBottom();
     _save('user', q);
 
-    final client = HttpClient();
+    _activeClient?.close();
+    final client = http.Client();
+    _activeClient = client;
+
     final buf = StringBuffer();
     try {
-      final req = await client.postUrl(Uri.parse(_endpoint));
-      req.headers.set('content-type', 'application/json');
-      req.headers.set('authorization', 'Bearer $token');
-      req.add(utf8.encode(jsonEncode({'batch_id': widget.batchId, 'question': q, 'history': history})));
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        final body = await res.transform(utf8.decoder).join();
-        String msg = 'AI error (${res.statusCode})';
+      final request = http.Request('POST', Uri.parse(_endpoint))
+        ..headers['content-type'] = 'application/json'
+        ..headers['authorization'] = 'Bearer $token'
+        ..body = jsonEncode({
+          'batch_id': widget.batchId,
+          'question': q,
+          'history': history,
+        });
+
+      final streamedResponse = await client.send(request);
+
+      if (streamedResponse.statusCode != 200) {
+        final body = await streamedResponse.stream.bytesToString();
+        String msg = 'AI error (${streamedResponse.statusCode})';
         try {
           msg = (jsonDecode(body)['error'] ?? msg).toString();
         } catch (_) {}
         buf.write('⚠️ $msg');
       } else {
-        // Edge Function streams plain text chunks (Gemini SSE already
-        // converted to text on the server side).
-        await for (final chunk in res.transform(utf8.decoder)) {
+        await for (final chunk in streamedResponse.stream.transform(utf8.decoder)) {
+          if (!mounted) return;
           buf.write(chunk);
           setState(() => _msgs.last['content'] = buf.toString());
           _toBottom();
@@ -128,12 +153,18 @@ class _AiChatScreenState extends State<AiChatScreen> {
       buf.write('⚠️ No internet connection or server not reachable.');
     } finally {
       client.close();
+      _activeClient = null;
     }
+
+    if (!mounted) return;
     setState(() {
       _msgs.last['content'] = buf.toString();
       _sending = false;
     });
-    if (!buf.toString().startsWith('⚠️')) _save('assistant', buf.toString());
+
+    if (!buf.toString().startsWith('⚠️')) {
+      _save('assistant', buf.toString());
+    }
     _toBottom();
   }
 
@@ -150,15 +181,23 @@ class _AiChatScreenState extends State<AiChatScreen> {
       ),
     );
     if (ok != true) return;
-    await _supabase.from('ai_chat_messages').delete().eq('batch_id', widget.batchId);
-    setState(() => _msgs.clear());
+
+    try {
+      await _supabase.from('ai_chat_messages').delete().eq('batch_id', widget.batchId);
+      if (mounted) setState(() => _msgs.clear());
+    } catch (e) {
+      _snack('Failed to clear chat: $e');
+    }
   }
 
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
       }
     });
   }
@@ -172,6 +211,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
     final me = m['role'] == 'user';
     final t = DateTime.tryParse(m['created_at']?.toString() ?? '')?.toLocal();
     final txt = (m['content'] ?? '').toString();
+
     return Align(
       alignment: me ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -187,13 +227,17 @@ class _AiChatScreenState extends State<AiChatScreen> {
           children: [
             txt.isEmpty
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : SelectableText(txt.replaceAll('**', ''),
-                    style: TextStyle(color: me ? colors.card : colors.ink, fontSize: 14)),
+                : SelectableText(
+                    txt.replaceAll('**', ''),
+                    style: TextStyle(color: me ? colors.card : colors.ink, fontSize: 14),
+                  ),
             if (t != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(DateFormat('dd MMM, hh:mm a').format(t),
-                    style: TextStyle(fontSize: 10, color: me ? colors.onAccentMuted : colors.muted)),
+                child: Text(
+                  DateFormat('dd MMM, hh:mm a').format(t),
+                  style: TextStyle(fontSize: 10, color: me ? colors.onAccentMuted : colors.muted),
+                ),
               ),
           ],
         ),
@@ -225,9 +269,12 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 : _msgs.isEmpty
                     ? Center(
                         child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text('Ask anything about this batch.\nAnswers use your recorded data only.',
-                              textAlign: TextAlign.center, style: TextStyle(color: colors.muted)),
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            'Ask anything about this batch.\nAnswers use your recorded data only.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: colors.muted),
+                          ),
                         ),
                       )
                     : ListView.builder(
@@ -245,7 +292,10 @@ class _AiChatScreenState extends State<AiChatScreen> {
               children: _chips
                   .map((c) => Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: ActionChip(label: Text(c, style: const TextStyle(fontSize: 12)), onPressed: _sending ? null : () => _send(c)),
+                        child: ActionChip(
+                          label: Text(c, style: const TextStyle(fontSize: 12)),
+                          onPressed: _sending ? null : () => _send(c),
+                        ),
                       ))
                   .toList(),
             ),
