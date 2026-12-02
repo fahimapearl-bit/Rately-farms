@@ -13,7 +13,7 @@ import 'market_price_screen.dart';
 import 'layer_performance_screen.dart';
 import 'layer_snapshot_card.dart';
 import 'performance_fcr_report_screen.dart';
-
+import 'user_manual_screen.dart';
 import 'app_colors.dart';
 
 class HomeDashboardPage extends StatelessWidget {
@@ -27,8 +27,8 @@ class HomeDashboardPage extends StatelessWidget {
         title: Row(
           children: [
             Icon(Icons.logout, color: colors.error),
-            SizedBox(width: 8),
-            Text("Logout Confirmation"),
+            const SizedBox(width: 8),
+            const Text("Logout Confirmation"),
           ],
         ),
         content: const Text("Are you sure you want to log out from Rately Farms?"),
@@ -50,6 +50,15 @@ class HomeDashboardPage extends StatelessWidget {
     );
   }
 
+  void _showComingSoon(BuildContext context, String title) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text("$title — Coming soon"),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
@@ -59,13 +68,64 @@ class HomeDashboardPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Rately Farms', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Rately Farms',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         centerTitle: true,
         actions: [
-          IconButton(
-            tooltip: 'Logout',
-            icon: const Icon(Icons.logout),
-            onPressed: () => _confirmLogout(context),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            tooltip: 'Menu',
+            onSelected: (value) {
+              switch (value) {
+                case 'manual':
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const UserManualScreen()),
+                  );
+                  break;
+                case 'about':
+                  _showComingSoon(context, 'About Rately Farms');
+                  break;
+                case 'logout':
+                  _confirmLogout(context);
+                  break;
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'manual',
+                child: Row(
+                  children: [
+                    Icon(Icons.menu_book_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('User Guide'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'about',
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline, size: 20),
+                    SizedBox(width: 12),
+                    Text('About'),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout, size: 20, color: colors.error),
+                    const SizedBox(width: 12),
+                    Text('Logout', style: TextStyle(color: colors.error)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -125,7 +185,8 @@ class HomeDashboardPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 14),
-            // AI Advisor Highlights Card
+
+            // AI Advisor Card
             InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () => Navigator.push(
@@ -172,7 +233,7 @@ class HomeDashboardPage extends StatelessWidget {
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
                             "Live Break-Even, Valuation & Health Advice",
                             style: TextStyle(
