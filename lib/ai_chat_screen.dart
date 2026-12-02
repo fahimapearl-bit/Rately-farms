@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_colors.dart';
 
 /// AI Chat Room: answers use only real recorded batch data (no forecasts).
+/// Calls our own Supabase Edge Function `ai-advisor` (Gemini, SSE streaming).
 class AiChatScreen extends StatefulWidget {
   final String batchId;
   final String batchName;
@@ -17,8 +18,11 @@ class AiChatScreen extends StatefulWidget {
 }
 
 class _AiChatScreenState extends State<AiChatScreen> {
+  /// Supabase Edge Function (deploy: `supabase functions deploy ai-advisor`).
+  /// Keep the project ref in sync with supabase_config.dart.
   static const _endpoint =
-      'https://free-pocket-companion.lovable.app/api/public/ai-advisor';
+      'https://buwclqpzihxrcoaotxbw.supabase.co/functions/v1/ai-advisor';
+
   final _supabase = Supabase.instance.client;
   final _input = TextEditingController();
   final _scroll = ScrollController();
@@ -111,6 +115,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
         } catch (_) {}
         buf.write('⚠️ $msg');
       } else {
+        // Edge Function streams plain text chunks (Gemini SSE already
+        // converted to text on the server side).
         await for (final chunk in res.transform(utf8.decoder)) {
           buf.write(chunk);
           setState(() => _msgs.last['content'] = buf.toString());
