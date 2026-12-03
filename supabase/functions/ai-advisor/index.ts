@@ -17,21 +17,28 @@ Deno.serve(async (req) => {
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ error: "Missing Authorization header" }),
+        {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
     }
 
-    // 2. Initialize Supabase Client with caller's token
+    // 2. Initialize Supabase Client & Environment Variables
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+    const geminiModel = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite";
 
     if (!geminiApiKey) {
       return new Response(
         JSON.stringify({ error: "GEMINI_API_KEY is not configured on server" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
       );
     }
 
@@ -40,7 +47,10 @@ Deno.serve(async (req) => {
     });
 
     // Verify authenticated user
-    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authErr,
+    } = await supabase.auth.getUser();
     if (authErr || !user) {
       return new Response(JSON.stringify({ error: "Unauthorized user" }), {
         status: 401,
@@ -53,7 +63,10 @@ Deno.serve(async (req) => {
     if (!batch_id || !question) {
       return new Response(
         JSON.stringify({ error: "batch_id and question are required" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
       );
     }
 
@@ -66,8 +79,14 @@ Deno.serve(async (req) => {
 
     if (batchErr || !batch) {
       return new Response(
-        JSON.stringify({ error: "Batch not found or access denied" }),
-        { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({
+          error: "Batch not found or access denied",
+          details: batchErr?.message ?? null,
+        }),
+        {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
       );
     }
 
@@ -114,13 +133,20 @@ Deno.serve(async (req) => {
       .from("expenses")
       .select("amount")
       .eq("batch_id", batch_id);
-    const totalExpenses = (expenses || []).reduce((acc: number, r: any) => acc + Number(r.amount || 0), 0);
+    const totalExpenses = (expenses || []).reduce(
+      (acc: number, r: any) => acc + Number(r.amount || 0),
+      0
+    );
 
     const { data: sales } = await supabase
       .from("sales")
       .select("quantity, unit_price")
       .eq("batch_id", batch_id);
-    const totalSales = (sales || []).reduce((acc: number, r: any) => acc + (Number(r.quantity || 0) * Number(r.unit_price || 0)), 0);
+    const totalSales = (sales || []).reduce(
+      (acc: number, r: any) =>
+        acc + Number(r.quantity || 0) * Number(r.unit_price || 0),
+      0
+    );
 
     // Calculate flock age in days
     const startDate = batch.start_date ? new Date(batch.start_date) : null;
@@ -132,7 +158,8 @@ Deno.serve(async (req) => {
     const addedBirds = batch.additional_birds || 0;
     const totalFlock = initialBirds + addedBirds;
     const currentLiveBirds = Math.max(0, totalFlock - totalMortality);
-    const mortalityRate = totalFlock > 0 ? ((totalMortality / totalFlock) * 100).toFixed(2) : "0";
+    const mortalityRate =
+      totalFlock > 0 ? ((totalMortality / totalFlock) * 100).toFixed(2) : "0";
 
     // 5. System Prompt & Context
     const systemPrompt = `You are "Rately Farms AI Advisor", an expert poultry farming consultant.
@@ -175,8 +202,8 @@ CURRENT BATCH REAL-TIME DATA:
       parts: [{ text: question }],
     });
 
-    // 7. Request Streaming from Google Gemini API (gemini-3.8-flash)
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse`;
+    // 7. Request Streaming from Google Gemini API
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:streamGenerateContent?alt=sse`;
 
     const geminiResp = await fetch(geminiUrl, {
       method: "POST",
@@ -196,10 +223,15 @@ CURRENT BATCH REAL-TIME DATA:
 
     if (!geminiResp.ok || !geminiResp.body) {
       const errText = await geminiResp.text();
-      return new Response(JSON.stringify({ error: `Gemini API Error: ${errText}` }), {
-        status: geminiResp.status,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          error: `Gemini API Error (${geminiModel}): ${errText}`,
+        }),
+        {
+          status: geminiResp.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
     }
 
     // 8. Transform SSE Chunks into Plain Text Stream for Flutter
@@ -252,9 +284,12 @@ CURRENT BATCH REAL-TIME DATA:
       },
     });
   } catch (err: any) {
-    return new Response(JSON.stringify({ error: err.message || "Internal server error" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({ error: err.message || "Internal server error" }),
+      {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      }
+    );
   }
 });
