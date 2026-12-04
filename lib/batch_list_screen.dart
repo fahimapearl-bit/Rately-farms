@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_colors.dart';
 import 'batch_sharing.dart';
 import 'batch_share_screen.dart';
+import 'ai_assistant_sheet.dart';
+import 'services/ai_advisor_service.dart';
 
 class AddBirdsResult {
   final int quantity;
@@ -493,6 +495,16 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
     return batches;
   }
 
+  void _openAiAnalysis() {
+    openAiAssistant(
+      context,
+      screenContext: AiScreenContext.batchList(
+        batches: filteredBatches,
+        filter: selectedFilter,
+      ),
+    );
+  }
+
   Widget _buildStatusChip(Map<String, dynamic> batch) {
     final status = (batch['status'] ?? 'Active').toString();
     final closeType = (batch['close_type'] ?? '').toString();
@@ -546,6 +558,11 @@ class _BatchListScreenNewState extends State<BatchListScreenNew> {
       appBar: AppBar(
         title: const Text('Batch List'),
         actions: [
+          IconButton(
+            tooltip: 'AI Analysis',
+            icon: const Icon(Icons.auto_awesome),
+            onPressed: _openAiAnalysis,
+          ),
           IconButton(onPressed: loadBatches, icon: const Icon(Icons.refresh)),
         ],
       ),

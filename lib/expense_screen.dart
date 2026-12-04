@@ -6,12 +6,15 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'add_batch_screen.dart';
+import 'ai_assistant_sheet.dart';
 import 'app_colors.dart';
 import 'batch_sharing.dart';
 import 'average_weight_screen.dart';
 import 'daily_record_screen.dart';
 import 'feed_charts.dart';
 import 'sales_screen.dart' show WeightPoint, InterpWeight, interpolateWeight;
+import 'services/ai_context_builder.dart';
+import 'supabase_config.dart';
 
 class ExpenseScreenNew extends StatefulWidget {
   const ExpenseScreenNew({super.key});
@@ -530,6 +533,33 @@ class _ExpenseScreenNewState extends State<ExpenseScreenNew> {
   String _batchLabel(Map<String, dynamic> b) =>
       '${b['name'] ?? 'Unnamed batch'} · ${_batchType(b)} (Day ${_age(b)})';
 
+  Future<void> _openAiAnalysis() async {
+    final all = <Map<String, dynamic>>[..._activeBatches, ..._closedBatches];
+    if (all.isEmpty) return;
+
+    final picked = all.length == 1
+        ? all.first
+        : await showDialog<Map<String, dynamic>>(
+            context: context,
+            builder: (c) => SimpleDialog(
+              title: const Text('কোন ব্যাচের খরচ বিশ্লেষণ?'),
+              children: all
+                  .map((b) => SimpleDialogOption(
+                        onPressed: () => Navigator.pop(c, b),
+                        child: Text(_batchLabel(b)),
+                      ))
+                  .toList(),
+            ),
+          );
+
+    if (picked == null || !mounted) return;
+
+    final ctx = await AiContextBuilder(SupabaseConfig.client)
+        .expenses(picked['id'].toString());
+    if (!mounted) return;
+    await openAiAssistant(context, screenContext: ctx);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
@@ -546,6 +576,11 @@ class _ExpenseScreenNewState extends State<ExpenseScreenNew> {
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           actions: [
+            IconButton(
+              tooltip: 'AI Analysis',
+              icon: const Icon(Icons.auto_awesome),
+              onPressed: _openAiAnalysis,
+            ),
             IconButton(
               onPressed: _load,
               icon: const Icon(Icons.refresh),

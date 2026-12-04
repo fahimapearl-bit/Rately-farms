@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'ai_assistant_sheet.dart';
 import 'app_colors.dart';
 import 'batch_sharing.dart';
+import 'services/ai_advisor_service.dart';
 
 class SalesScreenNew extends StatefulWidget {
   const SalesScreenNew({super.key});
@@ -60,6 +62,9 @@ class _SalesScreenNewState extends State<SalesScreenNew> {
   /// Guards against out-of-order loads when the batch is switched quickly.
   int _loadSeq = 0;
 
+  /// গ্লোবাল FAB-কে "এই স্ক্রিন" জানানোর জন্য রাখা সর্বশেষ কনটেক্সট।
+  AiScreenContext? _aiCtx;
+
   /// Reason typed in the edit dialog; saved to sales.edit_reason.
   String? _pendingEditReason;
 
@@ -95,6 +100,7 @@ class _SalesScreenNewState extends State<SalesScreenNew> {
     _buyer.dispose();
     _remarks.dispose();
     _editReason.dispose();
+    AiScreenContextRegistry.unregister(_aiCtx);
     super.dispose();
   }
 
@@ -107,6 +113,174 @@ class _SalesScreenNewState extends State<SalesScreenNew> {
         backgroundColor: error ? colors.error : colors.brand,
       ),
     );
+  }
+
+  // ===========================================================================
+  // AI Analysis — স্ক্রিনের নিজের হিসাব, তাই সংখ্যা পর্দার সাথে হুবহু মেলে
+  // ===========================================================================
+
+  double _aiNum(dynamic v) {
+    if (v is num) return v.toDouble();
+    return double.tryParse('${v ?? ''}') ?? 0;
+  }
+
+  double _aiRound(double v) => double.parse(v.toStringAsFixed(2));
+
+  Map<String, dynamic> _aiFacts() {
+    final b = batch;
+    final rows = activeSales;
+
+    final byType = <String, Map<String, double>>{};
+    var paidTotal = 0.0;
+    var dueTotal = 0.0;
+    var birdWeightKg = 0.0;
+
+    for (final s in rows) {
+      final t = '${s['sale_type'] ?? 'Other'}';
+      final amount = _calcAmount(s);
+      final qty = _int(s['quantity']).toDouble();
+      final weight = _aiNum(s['weight_kg']);
+
+      final acc = byType.putIfAbsent(
+        t,
+        () => <String, double>{'qty': 0, 'amount': 0, 'weight_kg': 0},
+      );
+      acc['qty'] = acc['qty']! + qty;
+      acc['amount'] = acc['amount']! + amount;
+      acc['weight_kg'] = acc['weight_kg']! + weight;
+
+      paidTotal += _aiNum(s['paid_amount']);
+      dueTotal += _aiNum(s['due_amount']);
+      if (t == 'Bird') birdWeightKg += weight;
+    }
+
+    final byTypeFacts = <String, Map<String, dynamic>>{};
+    byType.forEach((t, v) {
+      final amount = v['amount']!;
+      final qty = v['qty']!;
+      final kg = v['weight_kg']!;
+      byTypeFacts[t] = <String, dynamic>{
+        'quantity': _aiRound(qty),
+        'weight_kg': _aiRound(kg),
+        'revenue_bdt': _aiRound(amount),
+        'avg_price_per_kg_bdt':
+            (t == 'Bird' && kg > 0) ? _aiRound(amount / kg) : null,
+        'avg_price_per_piece_bdt':
+            (t != 'Bird' && qty > 0) ? _aiRound(amount / qty) : null,
+        'avg_price_per_bird_bdt':
+            (t == 'Bird' && qty > 0) ? _aiRound(amount / qty) : null,
+      };
+    });
+
+    // বাকি টাকা — কে কত দেয়
+    final dueByBuyer = <String, double>{};
+    for (final s in rows) {
+      final d = _aiNum(s['due_amount']);
+      if (d <= 0) continue;
+      final name = '${s['buyer_name'] ?? ''}'.trim();
+      final key = name.isEmpty ? 'Unnamed buyer' : name;
+      dueByBuyer[key] = (dueByBuyer[key] ?? 0) + d;
+    }
+    final topDue = dueByBuyer.entries.toList()
+      ..sort((a, c) => c.value.compareTo(a.value));
+
+    // তারিখের সীমা (sales আসে sale_date desc-এ)
+    final dates = rows
+        .map((s) => '${s['sale_date'] ?? ''}')
+        .where((d) => d.isNotEmpty)
+        .toList()
+      ..sort();
+
+    final recent = rows.take(10).map((s) {
+      final w = _aiNum(s['weight_kg']);
+      return <String, dynamic>{
+        'date': '${s['sale_date'] ?? ''}',
+        'type': '${s['sale_type'] ?? ''}',
+        'quantity': _int(s['quantity']),
+        'weight_kg': w > 0 ? _aiRound(w) : null,
+        'unit_price_bdt': _aiNum(s['unit_price']),
+        'amount_bdt': _aiRound(_calcAmount(s)),
+        'paid_bdt': _aiNum(s['paid_amount']),
+        'due_bdt': _aiNum(s['due_amount']),
+        'buyer': '${s['buyer_name'] ?? ''}'.trim(),
+      };
+    }).toList(growable: false);
+
+    final billedNet = paidTotal + dueTotal;
+
+    return <String, dynamic>{
+      'batch_name': '${b?['name'] ?? ''}',
+      'production_type': '${b?['production_type'] ?? ''}',
+      'egg_batch': isEggBatch,
+      'egg_purpose': eggPurpose,
+      'batch_status': '${b?['status'] ?? ''}',
+      'sale_entries_counted': rows.length,
+      'reversed_entries_excluded': sales.length - rows.length,
+      'sales_date_range':
+          dates.isEmpty ? null : '${dates.first} → ${dates.last}',
+      'total_revenue_bdt':
+          _aiRound(birdSalesTotal + eggSalesTotal + litterSalesTotal),
+      'bird_sales_bdt': _aiRound(birdSalesTotal),
+      'egg_sales_bdt': _aiRound(eggSalesTotal),
+      'litter_sales_bdt': _aiRound(litterSalesTotal),
+      'revenue_by_type': byTypeFacts,
+      'birds_sold': soldBirds,
+      'table_eggs_sold': soldTable,
+      'hatching_eggs_sold': soldHatching,
+      'damaged_eggs_sold': soldDamaged,
+      'bird_weight_sold_kg': _aiRound(birdWeightKg),
+      'amount_received_bdt': _aiRound(paidTotal),
+      'amount_due_bdt': _aiRound(dueTotal),
+      'collection_rate_pct':
+          billedNet > 0 ? _aiRound(paidTotal / billedNet * 100) : null,
+      'top_outstanding_buyers': topDue
+          .take(3)
+          .map((e) => <String, dynamic>{
+                'buyer': e.key,
+                'due_bdt': _aiRound(e.value),
+              })
+          .toList(growable: false),
+      'live_birds_in_flock': flockCount,
+      'live_flock_weight_kg':
+          flockWeightKg > 0 ? _aiRound(flockWeightKg) : null,
+      if (isEggBatch) 'good_egg_stock': goodEggStock,
+      if (isEggBatch) 'damaged_egg_stock': damagedEggStock,
+      'latest_10_sales': recent,
+    };
+  }
+
+  AiScreenContext? _buildSalesContext() {
+    final b = batch;
+    if (b == null) return null;
+    final name = '${b['name'] ?? 'Batch'}';
+    return AiScreenContext(
+      screen: AiScreen.sales,
+      title: 'বিক্রয়: $name',
+      batchId: batchId,
+      batchName: name,
+      facts: _aiFacts(),
+      quickPrompts: const <String>[
+        'এই দামগুলো ঠিক আছে, নাকি কমে বিক্রি করছি?',
+        'কার কাছ থেকে কত টাকা বাকি, কীভাবে আদায় করবো?',
+        'এখন বাকি পাখি বিক্রি করলে আনুমানিক কত পাবো?',
+      ],
+    );
+  }
+
+  /// গ্লোবাল FAB চাপলে AI যেন এই স্ক্রিনটাই দেখে।
+  void _syncAiContext() {
+    final ctx = _buildSalesContext();
+    _aiCtx = ctx;
+    if (ctx != null) AiScreenContextRegistry.register(ctx);
+  }
+
+  Future<void> _openAiAnalysis() async {
+    final ctx = _buildSalesContext();
+    if (ctx == null) {
+      _msg('AI বিশ্লেষণের আগে একটি ব্যাচ বেছে নিন।', error: true);
+      return;
+    }
+    await openAiAssistant(context, screenContext: ctx);
   }
 
   int _int(dynamic v) {
@@ -369,7 +543,10 @@ class _SalesScreenNewState extends State<SalesScreenNew> {
     } catch (e) {
       _msg('Failed to load sales/stock: $e', error: true);
     }
-    if (mounted && seq == _loadSeq) setState(() => stockLoading = false);
+    if (mounted && seq == _loadSeq) {
+      setState(() => stockLoading = false);
+      _syncAiContext();
+    }
   }
 
   void _syncTypeToBatch() {
@@ -798,6 +975,11 @@ class _SalesScreenNewState extends State<SalesScreenNew> {
       appBar: AppBar(
         title: Text(editing ? 'Sales — correcting…' : 'Sales'),
         actions: [
+          IconButton(
+            tooltip: 'AI Analysis',
+            icon: const Icon(Icons.auto_awesome),
+            onPressed: _openAiAnalysis,
+          ),
           if (editing)
             TextButton(
               onPressed: _cancelEdit,

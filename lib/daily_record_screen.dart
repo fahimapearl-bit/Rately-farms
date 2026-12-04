@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'ai_assistant_sheet.dart';
 import 'app_colors.dart';
 import 'average_weight_screen.dart';
 import 'batch_sharing.dart';
 import 'feed_charts.dart';
 import 'layer_performance_screen.dart';
 import 'market_price_screen.dart';
+import 'services/ai_advisor_service.dart';
+import 'services/ai_context_builder.dart';
+import 'supabase_config.dart';
 
 /// Which part of the day this entry belongs to.
 /// One batch can have several entries per day (morning / afternoon / evening).
@@ -418,6 +422,12 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
               break;
             }
           }
+        }
+        if (_selectedBatch != null) {
+          AiScreenContextRegistry.register(
+            await AiContextBuilder(SupabaseConfig.client)
+                .dailyLog(_selectedBatch!['id'].toString()),
+          );
         }
       }
     } catch (e) {
@@ -909,6 +919,16 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
     }
   }
 
+  Future<void> _openAiAnalysis() async {
+    final batch = _selectedBatch;
+    if (batch == null) return;
+
+    final ctx = await AiContextBuilder(SupabaseConfig.client)
+        .dailyLog(batch['id'].toString());
+    if (!mounted) return;
+    await openAiAssistant(context, screenContext: ctx);
+  }
+
   // ------------------------------------------------------------------- UI ---
   @override
   Widget build(BuildContext context) {
@@ -919,6 +939,11 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
       appBar: AppBar(
         title: const Text('Daily Records'),
         actions: [
+          IconButton(
+            tooltip: 'AI Analysis',
+            icon: const Icon(Icons.auto_awesome),
+            onPressed: _openAiAnalysis,
+          ),
           IconButton(
             tooltip: 'New entry',
             icon: const Icon(Icons.note_add_outlined),
