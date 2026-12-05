@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_colors.dart';
 import 'supabase_config.dart';
+import 'widgets/global_ai_fab.dart';
 
 /// AI Chat Room: answers use only real recorded batch data (no forecasts).
 /// Calls Supabase Edge Function `ai-advisor` (Gemini, SSE streaming).
@@ -41,6 +42,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
   @override
   void initState() {
     super.initState();
+    AiFabVisibility.hold();
     _loadHistory();
   }
 
@@ -50,6 +52,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
     _activeClient?.close();
     _input.dispose();
     _scroll.dispose();
+    AiFabVisibility.release();
     super.dispose();
   }
 

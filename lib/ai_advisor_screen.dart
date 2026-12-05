@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 
 import 'app_colors.dart';
+import 'widgets/global_ai_fab.dart';
 
 class AiAdvisorScreen extends StatefulWidget {
   const AiAdvisorScreen({super.key});
@@ -47,12 +48,14 @@ class _AiAdvisorScreenState extends State<AiAdvisorScreen> {
   @override
   void initState() {
     super.initState();
+    AiFabVisibility.hold();
     _fetchBatches();
   }
 
   @override
   void dispose() {
     _negotiatingPriceController.dispose();
+    AiFabVisibility.release();
     super.dispose();
   }
 

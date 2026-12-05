@@ -6,6 +6,7 @@ import 'auth_page.dart';
 import 'home_dashboard.dart';
 import 'reset_password_page.dart';
 import 'supabase_config.dart';
+import 'widgets/global_ai_fab.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +34,9 @@ class RatelyFarmsApp extends StatelessWidget {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.system,
+      // সব স্ক্রিনের উপরে গ্লোবাল AI FAB
+      builder: (context, child) =>
+          GlobalAiFabHost(child: child ?? const SizedBox.shrink()),
       home: const AuthGate(child: HomeDashboardPage()),
     );
   }
