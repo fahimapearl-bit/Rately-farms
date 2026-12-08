@@ -29,6 +29,8 @@ class RatelyFarmsApp extends StatelessWidget {
     return MaterialApp(
       title: 'Rately Farms',
       debugShowCheckedModeBanner: false,
+      // FAB MaterialApp.builder-এর বাইরে — sheet খুলতে root key লাগে
+      navigatorKey: appNavigatorKey,
       // Both themes now come from AppTheme, which reads AppColors and
       // registers the palette as a ThemeExtension.
       theme: AppTheme.light,

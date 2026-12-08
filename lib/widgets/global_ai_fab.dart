@@ -5,6 +5,9 @@ import '../ai_assistant_sheet.dart';
 import '../app_colors.dart';
 import '../supabase_config.dart';
 
+/// MaterialApp.navigatorKey — FAB builder-এর বাইরে থেকে sheet খুলতে লাগে।
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
 /// চ্যাট/অ্যাডভাইজর খোলা থাকলে FAB লুকানোর কাউন্টার।
 class AiFabVisibility {
   AiFabVisibility._();
@@ -40,16 +43,28 @@ class GlobalAiFabHost extends StatelessWidget {
 class _GlobalAiFab extends StatelessWidget {
   const _GlobalAiFab();
 
+  void _onPressed() {
+    // FAB MaterialApp.builder-এর Stack-এ থাকে — এখানকার context-এ
+    // Navigator নেই। Root navigatorKey দিয়ে sheet খুলতে হবে।
+    final navContext = appNavigatorKey.currentContext;
+    if (navContext == null) return;
+    openAiAssistant(navContext);
+  }
+
   @override
   Widget build(BuildContext context) {
     final client = SupabaseConfig.client;
 
     return StreamBuilder<AuthState>(
       stream: client.auth.onAuthStateChange,
-      initialData: AuthState(AuthChangeEvent.initialSession, client.auth.currentSession),
+      initialData: AuthState(
+        AuthChangeEvent.initialSession,
+        client.auth.currentSession,
+      ),
       builder: (context, snapshot) {
-        final session = snapshot.data?.session ?? client.auth.currentSession;
-        if (session == null) return const SizedBox.shrink(); // লগইন ছাড়া FAB নেই
+        final session =
+            snapshot.data?.session ?? client.auth.currentSession;
+        if (session == null) return const SizedBox.shrink();
 
         return ValueListenableBuilder<int>(
           valueListenable: AiFabVisibility.hiddenCount,
@@ -68,7 +83,7 @@ class _GlobalAiFab extends StatelessWidget {
                     tooltip: 'AI Assistant',
                     backgroundColor: context.colors.accent,
                     foregroundColor: context.colors.onAccent,
-                    onPressed: () => openAiAssistant(context),
+                    onPressed: _onPressed,
                     child: const Icon(Icons.auto_awesome),
                   ),
                 ),
