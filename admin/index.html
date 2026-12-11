@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="bn" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Rately Farms — অ্যাডমিন ড্যাশবোর্ড</title>
+<title>Rately Farms — Admin Console</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -17,19 +17,20 @@
     <div class="brand-row">
       <div class="brand-mark">RF</div>
       <div>
-        <h1>Rately Farms</h1>
-        <p class="muted small">অ্যাডমিন ড্যাশবোর্ড</p>
+        <h1 id="brand-name">Rately Farms</h1>
+        <p class="muted small" id="brand-sub">Admin Console</p>
       </div>
     </div>
+    <h2 id="login-title" style="font-size:16px;margin-bottom:6px">Admin sign-in</h2>
     <form id="login-form" autocomplete="on">
-      <label class="field-label" for="login-email">অ্যাডমিন ইমেইল</label>
+      <label class="field-label" for="login-email" id="lbl-email">Admin email</label>
       <input id="login-email" class="input" type="email" required placeholder="admin@ratelyfarms.com" />
-      <label class="field-label" for="login-password">পাসওয়ার্ড</label>
+      <label class="field-label" for="login-password" id="lbl-password">Password</label>
       <input id="login-password" class="input" type="password" required placeholder="••••••••" />
       <p id="login-error" class="form-error" hidden></p>
-      <button class="btn btn-primary btn-block" type="submit" id="login-submit">লগইন করুন</button>
+      <button class="btn btn-primary btn-block" type="submit" id="login-submit">Sign in</button>
     </form>
-    <p id="login-mode" class="muted small center"></p>
+    <p id="login-mode" class="muted small center" style="margin-top:12px"></p>
   </div>
 </div>
 
@@ -37,9 +38,10 @@
 <div id="denied-view" class="auth-wrap" hidden>
   <div class="auth-card center">
     <div class="denied-icon">🔒</div>
-    <h2>প্রবেশাধিকার নেই</h2>
+    <h2 id="denied-title">Access denied</h2>
     <p class="muted" id="denied-text"></p>
-    <button class="btn btn-ghost btn-block" id="denied-logout">অন্য অ্যাকাউন্টে লগইন</button>
+    <p class="tiny muted" id="denied-hint" style="margin-top:12px"></p>
+    <button class="btn btn-ghost btn-block" id="denied-logout" style="margin-top:16px">Sign out</button>
   </div>
 </div>
 
@@ -56,22 +58,23 @@
     </div>
     <nav class="nav" id="nav"></nav>
     <div class="sidebar-foot">
-      <div id="demo-badge" class="demo-badge" hidden>ডেমো ডেটা</div>
-      <button class="btn btn-ghost btn-sm btn-block" id="logout-btn">লগআউট</button>
+      <div id="demo-badge" class="demo-badge" hidden>Demo data</div>
+      <button class="btn btn-ghost btn-sm btn-block" id="logout-btn">Sign out</button>
     </div>
   </aside>
 
   <div class="main">
     <header class="topbar">
-      <button class="icon-btn" id="menu-btn" aria-label="মেনু">☰</button>
+      <button class="icon-btn" id="menu-btn" aria-label="Menu">☰</button>
       <div class="topbar-title">
-        <h2 id="page-title">ওভারভিউ</h2>
-        <p class="muted tiny" id="page-sub">পুরো খামারের সারসংক্ষেপ</p>
+        <h2 id="page-title">Overview</h2>
+        <p class="muted tiny" id="page-sub"></p>
       </div>
       <div class="topbar-actions">
-        <button class="icon-btn" id="refresh-btn" title="রিফ্রেশ">⟳</button>
-        <button class="icon-btn" id="theme-btn" title="থিম">◐</button>
-        <div class="user-chip" id="user-chip">
+        <button class="btn btn-ghost btn-sm" id="lang-btn" title="Language / ভাষা">বাংলা</button>
+        <button class="icon-btn" id="refresh-btn" title="Refresh">⟳</button>
+        <button class="icon-btn" id="theme-btn" title="Theme">◐</button>
+        <div class="user-chip">
           <span class="avatar" id="user-avatar">A</span>
           <span class="user-mail" id="user-mail">admin</span>
         </div>
@@ -86,13 +89,13 @@
   <div class="modal-backdrop" data-close="1"></div>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <header class="modal-head">
-      <h3 id="modal-title">এন্ট্রি</h3>
-      <button class="icon-btn" data-close="1" aria-label="বন্ধ">✕</button>
+      <h3 id="modal-title">Entry</h3>
+      <button class="icon-btn" data-close="1" aria-label="Close">✕</button>
     </header>
     <form id="modal-form" class="modal-body"></form>
     <footer class="modal-foot">
-      <button class="btn btn-ghost" type="button" data-close="1">বাতিল</button>
-      <button class="btn btn-primary" type="submit" form="modal-form" id="modal-save">সেভ করুন</button>
+      <button class="btn btn-ghost" type="button" data-close="1">Cancel</button>
+      <button class="btn btn-primary" type="submit" form="modal-form" id="modal-save">Save</button>
     </footer>
   </div>
 </div>
@@ -100,6 +103,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

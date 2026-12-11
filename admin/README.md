@@ -26,6 +26,23 @@ config ফাঁকা থাকলে ড্যাশবোর্ড **ডে�
 `profiles.role = 'admin'` **অথবা** `config.js`-এর `ADMIN_EMAILS` তালিকায় ইমেইল থাকলে ঢুকতে পারবে;
 নাহলে "প্রবেশাধিকার নেই" স্ক্রিন। Flutter অ্যাপের কোনো ফাইল বদলানো লাগে না।
 
+## ভাষা
+`i18n.js`-এ `en` ও `bn` দুটো ডিকশনারি আছে। ডিফল্ট **ইংরেজি**; টপবারের "বাংলা / EN"
+বাটনে সুইচ হয় এবং পছন্দ `localStorage`-এ থাকে। নতুন ভাষা লাগলে ব্লক কপি করে
+`window.RATELY_I18N.xx` যোগ করুন।
+
+## খরচ কোথা থেকে আসে
+`expenses` টেবিল নয় — আসল প্রতিদিনের খরচ থাকে **`daily_records`**-এ, ঠিক যে
+কলামগুলো `lib/daily_record_screen.dart` লেখে:
+`feed_cost · medicine_cost · vaccine_cost · labour_cost · electricity_cost ·
+transport_cost · others_cost · total_cost`।
+খতিয়ান `total_cost` যোগ করে (সেটাই bucket-গুলোর যোগফল), আর `expenses`-এর
+ম্যানুয়াল সারিগুলো আলাদা সোর্স হিসেবে যোগ হয় — তাই দুইবার গোনা হয় না।
+
+## এক্সেল এক্সপোর্ট
+`SheetJS` CDN থেকে lazy-load হয়। প্রতিটি টেবিলে ⤓ বাটন, আর Settings/Overview-তে
+সম্পূর্ণ ওয়ার্কবুক (Summary + Cost ledger + সব টেবিল)।
+
 ## টেবিল ম্যাপিং (কোড থেকে যাচাই করা)
 `profiles · batches · daily_records · expenses · sales · weekly_weights · market_prices · batch_members`
 (`ai_chat_messages`, `layer_daily_logs`, `bird_additions` অ্যাপে আছে কিন্তু অ্যাডমিন স্কোপের বাইরে রাখা হয়েছে)

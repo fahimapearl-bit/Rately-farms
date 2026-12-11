@@ -217,3 +217,8 @@ td.wrap{white-space:normal; min-width:180px; max-width:320px}
   .kpi-grid{grid-template-columns:1fr}
   .toolbar .input{max-width:none; width:100%}
 }
+
+/* sql block */
+.sql{margin:0;overflow:auto;background:var(--soft);padding:14px;border-radius:12px;font-size:12.5px;line-height:1.6;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-height:320px}
+#lang-btn{font-weight:700;letter-spacing:.02em}
