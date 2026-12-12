@@ -32,8 +32,6 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-enum UserRole { owner, manager, worker }
-
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
 
@@ -52,7 +50,6 @@ class _AuthPageState extends State<AuthPage> {
   bool isLogin = true;
   bool busy = false;
   bool obscurePassword = true;
-  UserRole selectedRole = UserRole.owner;
   String? _error;
 
   // Location related
@@ -185,7 +182,6 @@ class _AuthPageState extends State<AuthPage> {
             'full_name': nameController.text.trim(),
             'mobile_number': mobileController.text.trim(),
             'farm_name': farmController.text.trim(),
-            'role': selectedRole.name,
             // Location data
             if (_latitude != null) 'latitude': _latitude,
             if (_longitude != null) 'longitude': _longitude,
@@ -257,75 +253,6 @@ class _AuthPageState extends State<AuthPage> {
                         _modeTabs(colors),
                         const SizedBox(height: 22),
 
-                        // Role Selection (শুধু সাইন-আপের সময়)
-                        if (!isLogin) ...[
-                          Text(
-                            'I am a:',
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: colors.muted),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: UserRole.values.map((role) {
-                              bool isSelected = selectedRole == role;
-                              return GestureDetector(
-                                onTap: () =>
-                                    setState(() => selectedRole = role),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  width: 95,
-                                  height: 70,
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? colors.brand.withOpacity(0.1)
-                                        : colors.surfaceAlt,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? colors.brand
-                                          : colors.line,
-                                      width: 2,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        role == UserRole.owner
-                                            ? Icons.account_balance
-                                            : (role == UserRole.manager
-                                                ? Icons.supervisor_account
-                                                : Icons.groups),
-                                        size: 24,
-                                        color: isSelected
-                                            ? colors.brand
-                                            : colors.muted,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        role.name.toUpperCase(),
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: isSelected
-                                              ? FontWeight.bold
-                                              : FontWeight.normal,
-                                          color: isSelected
-                                              ? colors.brand
-                                              : colors.muted,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                          const SizedBox(height: 16),
-                        ],
-
                         // সাইন-আপ ফিল্ডস
                         if (!isLogin) ...[
                           AuthField(
@@ -352,20 +279,17 @@ class _AuthPageState extends State<AuthPage> {
                                 requiredField(value, 'your mobile number'),
                           ),
                           const SizedBox(height: 12),
-                          // শুধু Owner হলে Farm Name চাই
-                          if (selectedRole == UserRole.owner) ...[
-                            AuthField(
-                              controller: farmController,
-                              label: 'Farm Name',
-                              hint: 'e.g. Green Valley Farm',
-                              icon: Icons.home_work_outlined,
-                              enabled: !busy,
-                              textInputAction: TextInputAction.next,
-                              validator: (value) =>
-                                  requiredField(value, 'your farm name'),
-                            ),
-                            const SizedBox(height: 12),
-                          ],
+                          AuthField(
+                            controller: farmController,
+                            label: 'Farm Name',
+                            hint: 'e.g. Green Valley Farm',
+                            icon: Icons.home_work_outlined,
+                            enabled: !busy,
+                            textInputAction: TextInputAction.next,
+                            validator: (value) =>
+                                requiredField(value, 'your farm name'),
+                          ),
+                          const SizedBox(height: 12),
 
                           // ========== Location Status UI ==========
                           Container(
