@@ -94,6 +94,10 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
   Map<String, String> _permissions = {};
   Map<String, dynamic>? _selectedBatch;
 
+  /// এই স্ক্রিন রেজিস্টার করা AI context — dispose-এ পরিষ্কার করা হয়,
+  /// নইলে অন্য স্ক্রিনে গেলেও পুরনো batch-এর daily-log context থেকে যায়।
+  AiScreenContext? _aiCtx;
+
   DateTime _selectedDate = DateTime.now();
   RecordSession _session = _defaultSession();
 
@@ -178,6 +182,7 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
 
   @override
   void dispose() {
+    AiScreenContextRegistry.unregister(_aiCtx);
     for (final c in _allControllers) {
       c.removeListener(_recalc);
       c.dispose();
@@ -424,10 +429,10 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
           }
         }
         if (_selectedBatch != null) {
-          AiScreenContextRegistry.register(
-            await AiContextBuilder(SupabaseConfig.client)
-                .dailyLog(_selectedBatch!['id'].toString()),
-          );
+          final ctx = await AiContextBuilder(SupabaseConfig.client)
+              .dailyLog(_selectedBatch!['id'].toString());
+          _aiCtx = ctx;
+          AiScreenContextRegistry.register(ctx);
         }
       }
     } catch (e) {

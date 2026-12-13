@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'services/ai_advisor_service.dart';
+import 'user_manual/manual_sections.dart';
 import 'widgets/global_ai_fab.dart';
 
 /// গ্লোবাল FAB এবং প্রতিটি স্ক্রিনের "AI Analysis" বাটন — দুটোই এখান দিয়ে ঢোকে।
@@ -11,14 +12,17 @@ Future<void> openAiAssistant(
 }) async {
   AiFabVisibility.hold();
   try {
+    // স্ক্রিন-নির্দিষ্ট context না থাকলে registry/general fallback,
+    // এবং প্রতিটি কলে প্রাসঙ্গিক user-manual সেকশন fact হিসেবে যুক্ত হয়।
+    final effectiveContext =
+        (screenContext ?? AiScreenContextRegistry.currentOrGeneral)
+            .withManualFacts();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => AiAssistantSheet(
-        screenContext: screenContext ?? AiScreenContextRegistry.currentOrGeneral,
-      ),
+      builder: (_) => AiAssistantSheet(screenContext: effectiveContext),
     );
   } finally {
     AiFabVisibility.release();
