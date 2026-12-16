@@ -11,6 +11,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_colors.dart';
 import 'batch_sharing.dart';
 import 'poultry_standards.dart';
+import 'widgets/profit_loss_chart.dart';
 
 class PerformanceFcrReportScreen extends StatefulWidget {
   final String? initialBatchId;
@@ -32,6 +33,8 @@ class _PerformanceFcrReportScreenState
 
   List<Map<String, dynamic>> _batches = [];
   List<Map<String, dynamic>> _records = [];
+  List<Map<String, dynamic>> _sales = [];
+  List<Map<String, dynamic>> _prices = [];
   String? _selectedBatchId;
 
   @override
@@ -82,6 +85,18 @@ class _PerformanceFcrReportScreenState
           .toList();
 
       List<Map<String, dynamic>> records = [];
+      List<Map<String, dynamic>> sales = [];
+      List<Map<String, dynamic>> prices = [];
+
+      try {
+        final priceRows = await _client
+            .from('market_prices')
+            .select('*')
+            .order('price_date', ascending: false);
+        prices = List<Map<String, dynamic>>.from(priceRows as List);
+      } catch (_) {
+        // চার্টের জন্য ঐচ্ছিক ডেটা; ব্যর্থ হলে রিপোর্ট চলবে
+      }
 
       // Do not filter daily_records by user_id. An accepted collaborator may
       // enter records for a batch owned by another account. RLS policies
@@ -94,6 +109,17 @@ class _PerformanceFcrReportScreenState
             .order('record_date', ascending: true);
 
         records = List<Map<String, dynamic>>.from(rows as List);
+
+        try {
+          final saleRows = await _client
+              .from('sales')
+              .select('*')
+              .inFilter('batch_id', batchIds)
+              .order('sale_date', ascending: true);
+          sales = List<Map<String, dynamic>>.from(saleRows as List);
+        } catch (_) {
+          // sales না পেলেও রিপোর্ট চলবে
+        }
       }
 
       if (!mounted) return;
@@ -101,6 +127,8 @@ class _PerformanceFcrReportScreenState
       setState(() {
         _batches = batches;
         _records = records;
+        _sales = sales;
+        _prices = prices;
 
         if (_selectedBatchId == null ||
             !batches.any((b) => b['id']?.toString() == _selectedBatchId)) {
@@ -417,6 +445,49 @@ class _PerformanceFcrReportScreenState
     );
   }
 
+  Widget _plChart(Map<String, dynamic> batch) {
+    final id = batch['id']?.toString();
+    if (id == null) return const SizedBox.shrink();
+
+    final isLayer =
+        batch['production_type']?.toString().toLowerCase() == 'layer';
+
+    final series = computeMonthlyPL(
+      dailyRecords:
+          _records.where((r) => r['batch_id']?.toString() == id).toList(),
+      sales: _sales.where((r) => r['batch_id']?.toString() == id).toList(),
+      marketPrices: _prices,
+      isLayer: isLayer,
+    );
+    if (series.isEmpty) return const SizedBox.shrink();
+
+    final colors = context.colors;
+    return Card(
+      color: colors.card,
+      margin: const EdgeInsets.only(bottom: 14),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'মাসিক লাভ / ক্ষতি',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 260,
+              child: ProfitLossChart(series: series),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   List<Widget> _buildReport(Map<String, dynamic> batch) {
     final colors = context.colors;
     final metrics = _computeMetrics(batch);
@@ -463,6 +534,7 @@ class _PerformanceFcrReportScreenState
         ),
       ),
       const SizedBox(height: 14),
+      _plChart(batch),
       if (metrics == null)
         Card(
           color: colors.card,
