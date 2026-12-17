@@ -11,7 +11,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_colors.dart';
 import 'batch_sharing.dart';
 import 'poultry_standards.dart';
-import 'widgets/profit_loss_chart.dart';
+import 'widgets/fcr_profit_chart.dart';
+import 'widgets/fcr_series_builder.dart';
 
 class PerformanceFcrReportScreen extends StatefulWidget {
   final String? initialBatchId;
@@ -445,21 +446,21 @@ class _PerformanceFcrReportScreenState
     );
   }
 
-  Widget _plChart(Map<String, dynamic> batch) {
+  Widget _fcrChart(Map<String, dynamic> batch) {
     final id = batch['id']?.toString();
     if (id == null) return const SizedBox.shrink();
 
     final isLayer =
         batch['production_type']?.toString().toLowerCase() == 'layer';
 
-    final series = computeMonthlyPL(
+    final series = buildFcrSeries(
+      batch: batch,
       dailyRecords:
           _records.where((r) => r['batch_id']?.toString() == id).toList(),
       sales: _sales.where((r) => r['batch_id']?.toString() == id).toList(),
       marketPrices: _prices,
       isLayer: isLayer,
     );
-    if (series.isEmpty) return const SizedBox.shrink();
 
     final colors = context.colors;
     return Card(
@@ -469,19 +470,26 @@ class _PerformanceFcrReportScreenState
         borderRadius: BorderRadius.circular(16),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'মাসিক লাভ / ক্ষতি',
+              'এখন বিক্রি করলে লাভ না ক্ষতি?',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 260,
-              child: ProfitLossChart(series: series),
-            ),
+            const SizedBox(height: 10),
+            if (series.isEmpty)
+              Text(
+                "'এখন বিক্রি' হিসাবের জন্য গড় ওজন ও Bird মার্কেট দর লাগে। "
+                'দুটোর এন্ট্রি দিলে চার্ট আসবে।',
+                style: TextStyle(color: colors.muted),
+              )
+            else
+              FcrProfitChart(
+                data: series,
+                priceUnit: isLayer ? '৳/ডিম' : '৳/কেজি',
+              ),
           ],
         ),
       ),
@@ -534,7 +542,7 @@ class _PerformanceFcrReportScreenState
         ),
       ),
       const SizedBox(height: 14),
-      _plChart(batch),
+      _fcrChart(batch),
       if (metrics == null)
         Card(
           color: colors.card,
