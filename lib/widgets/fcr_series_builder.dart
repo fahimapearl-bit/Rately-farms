@@ -8,7 +8,7 @@ import 'fcr_profit_chart.dart';
 ///  * dailyRecords — record_date, mortality, avg_weight_kg, total_cost (বা খাতওয়ারি খরচ)
 ///  * sales        — sale_date, sale_type (Bird/Egg/Manure), quantity, unit_price,
 ///                   weight_kg, egg_purpose, is_reversed
-///  * marketPrices — price_date, price_type (Bird/Egg), price_per_unit / price, unit
+///  * marketPrices — price_date, category (broiler/sonali/desi/layer/table_egg/hatching_egg), price_per_unit, unit
 ///  * birdAdditions (ঐচ্ছিক) — additional_birds + তারিখ
 ///  * weights (ঐচ্ছিক)       — weight_date, average_weight_kg (আলাদা ওজন-টেবিল থাকলে)
 ///
@@ -56,8 +56,13 @@ List<FcrChartData> buildFcrSeries({
       .toList()
     ..sort((a, b) => a.key.compareTo(b.key));
 
-  final birdPrices = _priceSeries(marketPrices, 'Bird');
-  final eggPrices = _priceSeries(marketPrices, 'Egg');
+  final birdPrices =
+      _priceSeries(marketPrices, [_birdCategory(batch, isLayer)]);
+  final tableEggPrices =
+      _priceSeries(marketPrices, ['table_egg'], isEgg: true);
+  final eggPrices = tableEggPrices.isNotEmpty
+      ? tableEggPrices
+      : _priceSeries(marketPrices, ['hatching_egg'], isEgg: true);
   if (weightSeries.isEmpty || birdPrices.isEmpty) return const [];
 
   // ---- বিক্রি ----
@@ -221,20 +226,33 @@ double _eggPerPiece(double rate, String unit) {
   return rate;
 }
 
+/// ব্যাচের ধরন অনুযায়ী market_prices-এর `category` কী।
+String _birdCategory(Map<String, dynamic> batch, bool isLayer) {
+  if (isLayer) return 'layer';
+  final c = '${batch['production_category'] ?? ''} ${batch['breed'] ?? ''}'
+      .toLowerCase();
+  if (c.contains('sonali')) return 'sonali';
+  if (c.contains('desi')) return 'desi';
+  return 'broiler';
+}
+
+/// market_prices থেকে নির্দিষ্ট category-র দর, তারিখ অনুযায়ী সাজানো।
 List<MapEntry<DateTime, double>> _priceSeries(
   List<Map<String, dynamic>> rows,
-  String type,
-) {
+  List<String> categories, {
+  bool isEgg = false,
+}) {
   final out = <MapEntry<DateTime, double>>[];
   for (final p in rows) {
-    if (p['price_type']?.toString() != type) continue;
+    final cat = (p['category'] ?? '').toString().toLowerCase();
+    if (!categories.contains(cat)) continue;
     final dt = _day(p['price_date']);
     if (dt == null) continue;
     var rate = _num(p['price_per_unit']) > 0
         ? _num(p['price_per_unit'])
         : _num(p['price']);
     if (rate <= 0) continue;
-    if (type == 'Egg') rate = _eggPerPiece(rate, (p['unit'] ?? '').toString());
+    if (isEgg) rate = _eggPerPiece(rate, (p['unit'] ?? '').toString());
     out.add(MapEntry(dt, rate));
   }
   out.sort((a, b) => a.key.compareTo(b.key));
