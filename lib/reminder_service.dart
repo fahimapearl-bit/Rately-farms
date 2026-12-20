@@ -20,10 +20,12 @@ class ReminderService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  bool _ready = false;
+  Future<void>? _initFuture;
+  String? _lastKey;
 
-  Future<void> init() async {
-    if (_ready) return;
+  Future<void> init() => _initFuture ??= _doInit();
+
+  Future<void> _doInit() async {
     tzdata.initializeTimeZones();
     tz.setLocalLocation(tz.getLocation('Asia/Dhaka'));
     await _plugin.initialize(const InitializationSettings(
@@ -32,11 +34,13 @@ class ReminderService {
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await android?.requestNotificationsPermission();
-    _ready = true;
   }
 
   Future<void> refresh({required bool todayDone}) async {
     try {
+      final n = DateTime.now();
+      final key = '${n.year}-${n.month}-${n.day}-$todayDone';
+      if (key == _lastKey) return; // nothing changed since last schedule
       await init();
       for (var i = 0; i < _days; i++) {
         await _plugin.cancel(_baseId + i);
@@ -67,6 +71,7 @@ class ReminderService {
               UILocalNotificationDateInterpretation.absoluteTime,
         );
       }
+      _lastKey = key;
     } catch (_) {
       // Reminders are best-effort; never break the app.
     }

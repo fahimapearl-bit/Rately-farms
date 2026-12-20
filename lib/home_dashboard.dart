@@ -27,6 +27,10 @@ class HomeDashboardPage extends StatefulWidget {
 
 class _HomeDashboardPageState extends State<HomeDashboardPage>
     with WidgetsBindingObserver {
+  /// Distance of the floating tab from the bottom edge. Raise it if it
+  /// overlaps the AI assistant button.
+  static const double _fabClearance = 96;
+
   final MissingEntryService _missingService =
       MissingEntryService(SupabaseConfig.client);
   List<MissingBatchStatus> _missingBatches = const [];
@@ -47,10 +51,18 @@ class _HomeDashboardPageState extends State<HomeDashboardPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _loadMissingEntries();
+    if (state != AppLifecycleState.resumed) return;
+    final last = _lastMissingLoad;
+    if (last == null ||
+        DateTime.now().difference(last) > const Duration(seconds: 60)) {
+      _loadMissingEntries();
+    }
   }
 
+  DateTime? _lastMissingLoad;
+
   Future<void> _loadMissingEntries() async {
+    _lastMissingLoad = DateTime.now();
     try {
       final statuses = await _missingService.loadAndAutoClose();
       if (!mounted) return;
@@ -58,55 +70,50 @@ class _HomeDashboardPageState extends State<HomeDashboardPage>
         _missingBatches = statuses;
         _missingLoading = false;
       });
-      final done = await _missingService.allDoneToday();
-      await ReminderService.instance.refresh(todayDone: done);
+      // Not awaited: scheduling reminders must never block the screen.
+      ReminderService.instance.refresh(todayDone: _missingService.todayDone);
     } catch (_) {
       if (mounted) setState(() => _missingLoading = false);
     }
   }
 
-  Widget _missingNotificationButton(BuildContext context, AppColors colors) {
+  /// Floating alert tab (sits above the AI assistant FAB).
+  Widget _missingFloatingTab(BuildContext context, AppColors colors) {
     final critical = _missingBatches.any((s) => s.isCritical);
     final count = _missingBatches.fold<int>(
       0,
       (sum, status) => sum + (status.autoClosed ? 0 : status.totalMissing),
     );
-    return Padding(
-      padding: const EdgeInsets.only(right: 2),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          IconButton(
-            tooltip: 'Missing daily entries',
-            icon: Icon(
-              critical ? Icons.error_outline : Icons.notifications_none,
-              color: critical ? colors.error : colors.warning,
-            ),
-            onPressed: () => _showMissingLog(context),
-          ),
-          Positioned(
-            right: 3,
-            top: 5,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              decoration: BoxDecoration(
-                color: critical ? colors.error : colors.warning,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: colors.card, width: 1.5),
+    final color = critical ? colors.error : colors.warning;
+    return Material(
+      elevation: 6,
+      color: color,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => _showMissingLog(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                critical ? Icons.error_outline : Icons.edit_calendar,
+                size: 18,
+                color: colors.onError,
               ),
-              child: Text(
-                count > 0 ? '$count' : '!',
-                textAlign: TextAlign.center,
+              const SizedBox(width: 6),
+              Text(
+                count > 0 ? '$count missing' : 'Batch closed',
                 style: TextStyle(
                   color: colors.onError,
-                  fontSize: 10,
                   fontWeight: FontWeight.bold,
+                  fontSize: 13,
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -326,8 +333,6 @@ class _HomeDashboardPageState extends State<HomeDashboardPage>
         ),
         centerTitle: true,
         actions: [
-          if (!_missingLoading && _missingBatches.isNotEmpty)
-            _missingNotificationButton(context, colors),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             tooltip: 'Menu',
@@ -383,8 +388,10 @@ class _HomeDashboardPageState extends State<HomeDashboardPage>
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      body: Stack(
+        children: [
+          SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -652,6 +659,14 @@ class _HomeDashboardPageState extends State<HomeDashboardPage>
             const SizedBox(height: 24),
           ],
         ),
+      ),
+          if (!_missingLoading && _missingBatches.isNotEmpty)
+            Positioned(
+              right: 16,
+              bottom: _fabClearance,
+              child: _missingFloatingTab(context, colors),
+            ),
+        ],
       ),
     );
   }
