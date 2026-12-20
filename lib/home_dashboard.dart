@@ -15,9 +15,261 @@ import 'layer_snapshot_card.dart';
 import 'performance_fcr_report_screen.dart';
 import 'user_manual_screen.dart';
 import 'app_colors.dart';
+import 'missing_entry_service.dart';
+import 'reminder_service.dart';
 
-class HomeDashboardPage extends StatelessWidget {
+class HomeDashboardPage extends StatefulWidget {
   const HomeDashboardPage({super.key});
+
+  @override
+  State<HomeDashboardPage> createState() => _HomeDashboardPageState();
+}
+
+class _HomeDashboardPageState extends State<HomeDashboardPage>
+    with WidgetsBindingObserver {
+  final MissingEntryService _missingService =
+      MissingEntryService(SupabaseConfig.client);
+  List<MissingBatchStatus> _missingBatches = const [];
+  bool _missingLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadMissingEntries();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadMissingEntries();
+  }
+
+  Future<void> _loadMissingEntries() async {
+    try {
+      final statuses = await _missingService.loadAndAutoClose();
+      if (!mounted) return;
+      setState(() {
+        _missingBatches = statuses;
+        _missingLoading = false;
+      });
+      final done = await _missingService.allDoneToday();
+      await ReminderService.instance.refresh(todayDone: done);
+    } catch (_) {
+      if (mounted) setState(() => _missingLoading = false);
+    }
+  }
+
+  Widget _missingNotificationButton(BuildContext context, AppColors colors) {
+    final critical = _missingBatches.any((s) => s.isCritical);
+    final count = _missingBatches.fold<int>(
+      0,
+      (sum, status) => sum + (status.autoClosed ? 0 : status.totalMissing),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(right: 2),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          IconButton(
+            tooltip: 'Missing daily entries',
+            icon: Icon(
+              critical ? Icons.error_outline : Icons.notifications_none,
+              color: critical ? colors.error : colors.warning,
+            ),
+            onPressed: () => _showMissingLog(context),
+          ),
+          Positioned(
+            right: 3,
+            top: 5,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: critical ? colors.error : colors.warning,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: colors.card, width: 1.5),
+              ),
+              child: Text(
+                count > 0 ? '$count' : '!',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: colors.onError,
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showMissingLog(BuildContext context) async {
+    final colors = context.colors;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Missing Daily Entries',
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Review batches that have no daily record for completed days.',
+                style: TextStyle(color: colors.muted, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              ..._missingBatches.map((status) {
+                final name = status.batchName;
+                final isAutoClosed = status.autoClosed;
+                final accent = isAutoClosed ? colors.error : colors.warning;
+                final shownDates = status.missingDates.length > 7
+                    ? status.missingDates.sublist(status.missingDates.length - 7)
+                    : status.missingDates;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              isAutoClosed ? Icons.lock : Icons.warning_amber,
+                              color: accent,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                name,
+                                style: const TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            Text(
+                              isAutoClosed
+                                  ? 'Auto-closed'
+                                  : (status.consecutiveMissing > 0
+                                      ? '${status.consecutiveMissing} day${status.consecutiveMissing == 1 ? '' : 's'}'
+                                      : '${status.totalMissing} earlier'),
+                              style: TextStyle(
+                                color: accent,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 7),
+                        Text(
+                          isAutoClosed
+                              ? 'Closed after 7 consecutive missing days.'
+                              : status.consecutiveMissing > 0
+                                  ? '${status.consecutiveMissing} consecutive daily entr${status.consecutiveMissing == 1 ? 'y is' : 'ies are'} missing.'
+                                  : '${status.totalMissing} earlier day${status.totalMissing == 1 ? ' has' : 's have'} no daily entry.',
+                          style: TextStyle(fontSize: 12, color: colors.inkAlt),
+                        ),
+                        if (!isAutoClosed && status.consecutiveMissing >= 3)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Auto-closes after 7 consecutive missing days.',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: colors.error,
+                              ),
+                            ),
+                          ),
+                        if (!isAutoClosed && shownDates.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 0,
+                            children: [
+                              for (final d in shownDates)
+                                ActionChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(
+                                    '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.pop(sheetContext);
+                                    _openDailyRecord(status, d);
+                                  },
+                                ),
+                            ],
+                          ),
+                          if (status.missingDates.length > shownDates.length)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                '+${status.missingDates.length - shownDates.length} earlier missing day(s) — tap Review.',
+                                style: TextStyle(fontSize: 11, color: colors.muted),
+                              ),
+                            ),
+                        ],
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: OutlinedButton.icon(
+                            icon: Icon(isAutoClosed ? Icons.list_alt : Icons.edit_calendar, size: 16),
+                            label: Text(isAutoClosed ? 'View Batch' : 'Review'),
+                            onPressed: () {
+                              Navigator.pop(sheetContext);
+                              _openDailyRecord(
+                                status,
+                                isAutoClosed || status.missingDates.isEmpty
+                                    ? null
+                                    : status.missingDates.first,
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              if (_missingBatches.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(18),
+                  child: Center(child: Text('No missing entries.')),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openDailyRecord(MissingBatchStatus status, DateTime? date) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DailyRecordPageNew(
+          initialBatchId: status.batch['id'].toString(),
+          initialDate: date,
+        ),
+      ),
+    ).then((_) => _loadMissingEntries());
+  }
 
   void _confirmLogout(BuildContext context) {
     final colors = context.colors;
@@ -74,6 +326,8 @@ class HomeDashboardPage extends StatelessWidget {
         ),
         centerTitle: true,
         actions: [
+          if (!_missingLoading && _missingBatches.isNotEmpty)
+            _missingNotificationButton(context, colors),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             tooltip: 'Menu',

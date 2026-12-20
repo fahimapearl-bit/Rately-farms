@@ -9,6 +9,8 @@ import 'batch_sharing.dart';
 import 'feed_charts.dart';
 import 'layer_performance_screen.dart';
 import 'market_price_screen.dart';
+import 'missing_entry_service.dart';
+import 'reminder_service.dart';
 import 'services/ai_advisor_service.dart';
 import 'services/ai_context_builder.dart';
 import 'supabase_config.dart';
@@ -62,6 +64,7 @@ class DailyRecordPageNew extends StatefulWidget {
     super.key,
     this.initialBatchId,
     this.initialRecordId,
+    this.initialDate,
   });
 
   /// Optional: open directly on a specific batch.
@@ -69,6 +72,9 @@ class DailyRecordPageNew extends StatefulWidget {
 
   /// Optional: open this saved record in the form for editing.
   final String? initialRecordId;
+
+  /// Optional: open the form on this date (used by the missing-entry alert).
+  final DateTime? initialDate;
 
   @override
   State<DailyRecordPageNew> createState() => _DailyRecordPageNewState();
@@ -420,6 +426,13 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
           _selectedBatch!['id'].toString(),
           prefill: true,
         );
+        if (widget.initialDate != null &&
+            widget.initialRecordId == null &&
+            mounted) {
+          final d = widget.initialDate!;
+          setState(() => _selectedDate = DateTime(d.year, d.month, d.day));
+          _syncFormWithExistingRow();
+        }
         if (widget.initialRecordId != null && mounted) {
           for (final r in _records) {
             if (r['id']?.toString() == widget.initialRecordId) {
@@ -796,6 +809,12 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
           ? 'view'
           : (_permissions[_selectedBatch!['id'].toString()] ?? 'view');
 
+  /// Re-evaluates the evening reminder after records change.
+  Future<void> _refreshReminders() async {
+    final done = await MissingEntryService(_supabase).allDoneToday();
+    await ReminderService.instance.refresh(todayDone: done);
+  }
+
   Future<void> _save() async {
     if (_selectedBatch == null) {
       _snack('Select a batch first', isError: true);
@@ -838,6 +857,7 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
       final batchId = _selectedBatch!['id'].toString();
       _clearValues();
       await _loadBatchContext(batchId);
+      _refreshReminders();
     } catch (e) {
       _snack('Save error: $e', isError: true);
     } finally {
@@ -880,6 +900,7 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
           .eq('id', r['id'].toString());
       _snack('Entry deleted');
       await _loadBatchContext(_selectedBatch!['id'].toString());
+      _refreshReminders();
     } catch (e) {
       _snack('Delete error: $e', isError: true);
     }
