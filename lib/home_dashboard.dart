@@ -29,7 +29,7 @@ class _HomeDashboardPageState extends State<HomeDashboardPage>
     with WidgetsBindingObserver {
   /// Distance of the floating tab from the bottom edge. Raise it if it
   /// overlaps the AI assistant button.
-  static const double _fabClearance = 96;
+  static const double _fabClearance = 150;
 
   final MissingEntryService _missingService =
       MissingEntryService(SupabaseConfig.client);
