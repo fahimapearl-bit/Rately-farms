@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:gpt_markdown/gpt_markdown.dart';
 
 import 'app_colors.dart';
 import 'supabase_config.dart';
@@ -215,6 +216,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
     final t = DateTime.tryParse(m['created_at']?.toString() ?? '')?.toLocal();
     final txt = (m['content'] ?? '').toString();
 
+    // Streaming চলছে কিনা চেক (শেষ মেসেজ + এখনো পাঠানো হচ্ছে)
+    final isStreaming = !me && _sending && identical(m, _msgs.last);
+
     return Align(
       alignment: me ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -229,17 +233,42 @@ class _AiChatScreenState extends State<AiChatScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             txt.isEmpty
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : SelectableText(
-                    txt.replaceAll('**', ''),
-                    style: TextStyle(color: me ? colors.card : colors.ink, fontSize: 14),
-                  ),
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : me
+                    // User message → সাধারণ টেক্সট
+                    ? SelectableText(
+                        txt,
+                        style: TextStyle(
+                          color: colors.card,
+                          fontSize: 14,
+                        ),
+                      )
+                    // AI message → GptMarkdown
+                    : GptMarkdown(
+                        txt,
+                        style: TextStyle(
+                          color: colors.ink,
+                          fontSize: 14,
+                          height: 1.45,
+                        ),
+                        isStreaming: isStreaming,
+                        onLinkTap: (url, title) {
+                          // চাইলে url_launcher দিয়ে লিংক ওপেন করতে পারো
+                        },
+                      ),
             if (t != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   DateFormat('dd MMM, hh:mm a').format(t),
-                  style: TextStyle(fontSize: 10, color: me ? colors.onAccentMuted : colors.muted),
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: me ? colors.onAccentMuted : colors.muted,
+                  ),
                 ),
               ),
           ],
@@ -261,7 +290,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
           ],
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.delete_sweep_outlined), tooltip: 'Clear chat', onPressed: _clear),
+          IconButton(
+            icon: const Icon(Icons.delete_sweep_outlined),
+            tooltip: 'Clear chat',
+            onPressed: _clear,
+          ),
         ],
       ),
       body: Column(
@@ -331,7 +364,14 @@ class _AiChatScreenState extends State<AiChatScreen> {
                     ),
                     onPressed: _sending ? null : () => _send(_input.text),
                     icon: _sending
-                        ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: colors.card))
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.card,
+                            ),
+                          )
                         : const Icon(Icons.send),
                   ),
                 ],

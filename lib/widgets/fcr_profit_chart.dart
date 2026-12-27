@@ -9,16 +9,16 @@ import 'package:flutter/material.dart';
 
 enum EggType { all, hatching, table }
 
-/// ব্যাচের একটি নির্দিষ্ট বয়সের (দিন) চিত্র। সব টাকার অঙ্ক ওই দিন পর্যন্ত
-/// **জমানো (cumulative)** হতে হবে:
+/// One data point for a given batch age (day). All money figures are
+/// **cumulative** up to that day:
 ///
-/// * [cost]              — ব্যাচ শুরু থেকে ওই দিন পর্যন্ত মোট খরচ
-/// * [meatIncome]        — ওই দিন বাকি সব পাখি বিক্রি করলে যা পাওয়া যেত
-///                         (জীবিত পাখি × গড় ওজন × বার্ড রেট) + আগে বিক্রি
-///                         হওয়া পাখির আয়
-/// * [hatchingEggIncome] — ওই দিন পর্যন্ত হ্যাচিং ডিম বিক্রির মোট আয়
-/// * [tableEggIncome]    — ওই দিন পর্যন্ত খাবারের (টেবিল) ডিম বিক্রির মোট আয়
-/// * [marketPrice]       — ওই দিনের বাজারদর (৳/কেজি বা ৳/ডিম); জানা না থাকলে 0
+/// * [cost]              — total cost from batch start to that day
+/// * [meatIncome]        — what you'd get if all remaining birds were sold
+///                         that day (live birds × avg weight × bird rate)
+///                         + income from birds already sold
+/// * [hatchingEggIncome] — total hatching-egg income up to that day
+/// * [tableEggIncome]    — total table-egg income up to that day
+/// * [marketPrice]       — market price that day (৳/kg or ৳/egg); 0 if unknown
 class FcrChartData {
   final int batchAge;
   final double cost;
@@ -59,23 +59,26 @@ class FcrChartData {
 // Chart
 // ======================================================================
 
-/// "ওই বয়সে বিক্রি করলে লাভ হতো না ক্ষতি?" — বয়স অনুযায়ী রেখাচিত্র।
+/// "If I sold at this age, would I make a profit or a loss?" — line chart
+/// by batch age.
 ///
-/// * বাম অক্ষ: লাভ/ক্ষতি (৳)। শূন্য রেখার উপরে সবুজ, নিচে লাল।
-/// * ডান অক্ষ: বাজারদর (আলাদা স্কেল, কারণ দর ছোট সংখ্যা)।
-/// * সবচেয়ে ভালো বিক্রির দিন উল্লম্ব রেখায় চিহ্নিত।
+/// * Left axis: profit/loss (৳). Green above the zero line, red below.
+/// * Right axis: market price (separate scale, because the price is a
+///   small number). Right-axis labels are drawn in BLUE so the eye can
+///   match the blue dashed price line to the blue right axis.
+/// * The best sale day is marked with a vertical line.
 class FcrProfitChart extends StatefulWidget {
   final List<FcrChartData> data;
   final double height;
 
-  /// ডান অক্ষের একক: ব্রয়লারে '৳/কেজি', লেয়ারে '৳/ডিম'
+  /// Right-axis unit: '৳/kg' for broilers, '৳/egg' for layers
   final String priceUnit;
 
   const FcrProfitChart({
     super.key,
     required this.data,
     this.height = 300,
-    this.priceUnit = '৳/কেজি',
+    this.priceUnit = '৳/kg',
   });
 
   @override
@@ -90,7 +93,7 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
 
   EggType _type = EggType.all;
 
-  /// বয়স অনুযায়ী সাজানো; একই বয়সের একাধিক এন্ট্রি থাকলে শেষটা রাখা হয়।
+  /// Sorted by age; if several entries share an age, the last one wins.
   List<FcrChartData> _prepared() {
     final byAge = <int, FcrChartData>{};
     for (final d in widget.data) {
@@ -112,12 +115,12 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
       return SizedBox(
         height: 120,
         child: Center(
-          child: Text('কোনো ডেটা নেই', style: TextStyle(color: muted)),
+          child: Text('No data available', style: TextStyle(color: muted)),
         ),
       );
     }
 
-    // ডিমের আয় না থাকলে (যেমন ব্রয়লার) টগল দেখানোর দরকার নেই।
+    // No egg income (e.g. broiler) -> no need to show the toggle.
     final hasEggs =
         data.any((d) => d.hatchingEggIncome > 0 || d.tableEggIncome > 0);
     final type = hasEggs ? _type : EggType.all;
@@ -132,7 +135,7 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
         FlSpot(data[i].batchAge.toDouble(), values[i]),
     ];
 
-    // ---- বাম অক্ষ (লাভ/ক্ষতি): শূন্য সবসময় রেঞ্জে ----
+    // ---- Left axis (profit/loss): zero is always inside the range ----
     final lo = math.min(0.0, values.reduce(math.min));
     var hi = math.max(0.0, values.reduce(math.max));
     if (hi == lo) hi = lo + 1;
@@ -141,7 +144,7 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
     final maxY = ((hi / yStep).floorToDouble() + 1) * yStep;
     final n = math.max(1, ((maxY - minY) / yStep).round());
 
-    // ---- X অক্ষ ----
+    // ---- X axis ----
     var minX = data.first.batchAge.toDouble();
     var maxX = data.last.batchAge.toDouble();
     if (minX == maxX) {
@@ -150,7 +153,7 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
     }
     final xStep = math.max(1.0, _niceStep(maxX - minX, 5).roundToDouble());
 
-    // ---- ডান অক্ষ (বাজারদর): বাম অক্ষের একই গ্রিডে আলাদা স্কেল ----
+    // ---- Right axis (market price): separate scale on the same grid ----
     final priced = <int>[
       for (var i = 0; i < data.length; i++)
         if (data[i].marketPrice > 0 && data[i].marketPrice.isFinite) i,
@@ -182,7 +185,23 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
         FlSpot(data[i].batchAge.toDouble(), toY(data[i].marketPrice)),
     ];
 
-    // ---- সারাংশ ----
+    // Pre-compute the price label for every grid-line position of the
+    // right axis, so the label text always matches the grid position it
+    // sits on (no rounding/step mismatch).
+    final rightPriceLabels = <double, String>{};
+    if (hasPrice) {
+      for (var k = 0; k <= n; k++) {
+        final y = minY + k * yStep;
+        final text = _fixed(fromY(y), pStep);
+        rightPriceLabels.putIfAbsent(y, () => text);
+      }
+    }
+
+    // UI: left-axis labels are green-tinted so the eye matches them with
+    // the green/red bars; right-axis labels stay blue for the price line.
+    final leftAxisColor = Color.lerp(muted, _profit, 0.55)!;
+
+    // ---- Summary ----
     final latest = values.last;
     var bestI = 0;
     for (var i = 1; i < values.length; i++) {
@@ -202,17 +221,16 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
     String? trend;
     if (values.length >= 4) {
       final delta = latest - values[values.length - 4];
-      trend = delta > 0 ? '↑ বাড়ছে' : (delta < 0 ? '↓ কমছে' : '→ স্থির');
+      trend = delta > 0 ? '↑ Rising' : (delta < 0 ? '↓ Falling' : '→ Stable');
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('এখন বিক্রি করলে',
-            style: TextStyle(color: muted, fontSize: 12)),
+        Text('If you sell now', style: TextStyle(color: muted, fontSize: 12)),
         const SizedBox(height: 2),
         Text(
-          '${latest >= 0 ? 'লাভ' : 'ক্ষতি'}  ${_money(latest.abs())}',
+          '${latest >= 0 ? 'Profit' : 'Loss'}  ${_money(latest.abs())}',
           style: TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.bold,
@@ -221,7 +239,9 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
         ),
         const SizedBox(height: 4),
         Text(
-          latest >= 0 ? 'ব্যাচ এখন লাভে চলছে' : 'ব্যাচ এখন লসে চলছে',
+          latest >= 0
+              ? 'Batch is currently in profit'
+              : 'Batch is currently in loss',
           style: TextStyle(color: muted, fontSize: 12),
         ),
         const SizedBox(height: 8),
@@ -230,15 +250,16 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
           runSpacing: 4,
           children: [
             _info(
-              bestVal >= 0 ? 'সেরা বিক্রির দিন' : 'সবচেয়ে কম ক্ষতির দিন',
-              '$bestAge দিন (${bestVal >= 0 ? 'লাভ' : 'ক্ষতি'} ${_money(bestVal.abs())})',
+              bestVal >= 0 ? 'Best sale day' : 'Lowest-loss day',
+              'Day $bestAge (${bestVal >= 0 ? 'profit' : 'loss'} ${_money(bestVal.abs())})',
               muted,
               scheme.onSurface,
             ),
             if (breakEvenAge != null)
-              _info('Break-even', '$breakEvenAge দিনে', muted, scheme.onSurface),
+              _info('Break-even', 'at day $breakEvenAge', muted,
+                  scheme.onSurface),
             if (trend != null)
-              _info('সাম্প্রতিক প্রবণতা', trend, muted, scheme.onSurface),
+              _info('Recent trend', trend, muted, scheme.onSurface),
           ],
         ),
         if (hasEggs) ...[
@@ -248,179 +269,235 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
             child: SegmentedButton<EggType>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: EggType.all, label: Text('সব ডিম')),
-                ButtonSegment(value: EggType.hatching, label: Text('হ্যাচিং')),
-                ButtonSegment(value: EggType.table, label: Text('টেবিল')),
+                ButtonSegment(value: EggType.all, label: Text('All eggs')),
+                ButtonSegment(
+                    value: EggType.hatching, label: Text('Hatching')),
+                ButtonSegment(value: EggType.table, label: Text('Table')),
               ],
               selected: {type},
               onSelectionChanged: (s) => setState(() => _type = s.first),
-              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              style:
+                  const ButtonStyle(visualDensity: VisualDensity.compact),
             ),
           ),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        // One-line reading guide for first-time users.
+        Text(
+          'Bars = profit/loss, read on the LEFT axis · '
+          'blue dashed line = market price, read on the RIGHT axis',
+          style: TextStyle(
+              color: muted, fontSize: 11, fontStyle: FontStyle.italic),
+        ),
+        const SizedBox(height: 4),
         SizedBox(
           height: widget.height,
           child: Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: LineChart(
-              LineChartData(
-                minX: minX,
-                maxX: maxX,
-                minY: minY,
-                maxY: maxY,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  horizontalInterval: yStep,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: scheme.outlineVariant.withValues(alpha: 0.5),
-                    strokeWidth: 1,
+            // RepaintBoundary keeps the chart on its own paint layer, so
+            // unrelated setState() calls (e.g. the egg toggle above) do not
+            // force the chart canvas to repaint.
+            child: RepaintBoundary(
+              child: LineChart(
+                LineChartData(
+                  minX: minX,
+                  maxX: maxX,
+                  minY: minY,
+                  maxY: maxY,
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    horizontalInterval: yStep,
+                    getDrawingHorizontalLine: (value) => FlLine(
+                      color: scheme.outlineVariant.withValues(alpha: 0.5),
+                      strokeWidth: 1,
+                    ),
                   ),
-                ),
-                borderData: FlBorderData(show: false),
-                titlesData: FlTitlesData(
-                  show: true,
-                  topTitles: const AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                  rightTitles: hasPrice
-                      ? AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            reservedSize: 40,
-                            interval: yStep,
-                            getTitlesWidget: (value, meta) => Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: Text(
-                                _fixed(fromY(value), pStep),
-                                style: const TextStyle(
-                                  color: _price,
-                                  fontSize: 11,
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    show: true,
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: hasPrice
+                        ? AxisTitles(
+                            axisNameSize: 18,
+                            axisNameWidget: Text(
+                              'Market price (${widget.priceUnit})',
+                              style:
+                                  TextStyle(color: _price, fontSize: 10),
+                            ),
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 40,
+                              // Ticks sit on the shared grid (yStep); the
+                              // label text comes from rightPriceLabels so
+                              // value and position always agree.
+                              interval: yStep,
+                              getTitlesWidget: (value, meta) => Padding(
+                                padding:
+                                    const EdgeInsets.only(left: 6),
+                                child: Text(
+                                  rightPriceLabels.entries
+                                      .reduce((a, b) =>
+                                          (a.key - value).abs() <
+                                                  (b.key - value).abs()
+                                              ? a
+                                              : b)
+                                      .value,
+                                  style: const TextStyle(
+                                    color: _price,
+                                    fontSize: 11,
+                                  ),
                                 ),
                               ),
                             ),
+                          )
+                        : const AxisTitles(
+                            sideTitles: SideTitles(showTitles: false),
                           ),
-                        )
-                      : const AxisTitles(
-                          sideTitles: SideTitles(showTitles: false),
-                        ),
-                  bottomTitles: AxisTitles(
-                    axisNameSize: 20,
-                    axisNameWidget:
-                        Text('ব্যাচের বয়স (দিন)', style: labelStyle),
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 26,
-                      interval: xStep,
-                      getTitlesWidget: (value, meta) {
-                        if (value % 1 != 0) return const SizedBox.shrink();
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text('${value.toInt()}', style: labelStyle),
-                        );
-                      },
+                    bottomTitles: AxisTitles(
+                      axisNameSize: 20,
+                      axisNameWidget:
+                          Text('Batch age (days)', style: labelStyle),
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 26,
+                        interval: xStep,
+                        getTitlesWidget: (value, meta) {
+                          if (value % 1 != 0) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text('${value.toInt()}',
+                                style: labelStyle),
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 44,
-                      interval: yStep,
-                      getTitlesWidget: (value, meta) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: Text(
-                          _compact(value),
-                          style: labelStyle,
-                          textAlign: TextAlign.right,
+                    leftTitles: AxisTitles(
+                      axisNameSize: 18,
+                      axisNameWidget: Text(
+                        'Profit / Loss (৳)',
+                        style:
+                            TextStyle(color: leftAxisColor, fontSize: 10),
+                      ),
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 44,
+                        interval: yStep,
+                        getTitlesWidget: (value, meta) => Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text(
+                            _compact(value),
+                            style: TextStyle(
+                              color: value == 0 ? muted : leftAxisColor,
+                              fontSize: 11,
+                              fontWeight: value == 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                            ),
+                            textAlign: TextAlign.right,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                extraLinesData: ExtraLinesData(
-                  horizontalLines: [
-                    HorizontalLine(
-                      y: 0,
-                      color: scheme.outline,
-                      strokeWidth: 1.4,
-                      dashArray: [6, 4],
-                      label: HorizontalLineLabel(
-                        show: true,
-                        alignment: Alignment.topRight,
-                        style: TextStyle(color: muted, fontSize: 11),
-                        labelResolver: (_) => 'Break-even',
-                      ),
-                    ),
-                  ],
-                  verticalLines: [
-                    if (data.length >= 3)
-                      VerticalLine(
-                        x: bestAge.toDouble(),
-                        color: _best.withValues(alpha: 0.8),
+                  extraLinesData: ExtraLinesData(
+                    horizontalLines: [
+                      HorizontalLine(
+                        y: 0,
+                        color: scheme.outline,
                         strokeWidth: 1.4,
-                        dashArray: [3, 3],
+                        dashArray: [6, 4],
+                        label: HorizontalLineLabel(
+                          show: true,
+                          alignment: Alignment.topRight,
+                          style: TextStyle(color: muted, fontSize: 11),
+                          labelResolver: (_) => 'Break-even',
+                        ),
+                      ),
+                    ],
+                    verticalLines: [
+                      if (data.length >= 3)
+                        VerticalLine(
+                          x: bestAge.toDouble(),
+                          color: _best.withValues(alpha: 0.8),
+                          strokeWidth: 1.4,
+                          dashArray: [3, 3],
+                          label: VerticalLineLabel(
+                            show: true,
+                            alignment: Alignment.topRight,
+                            style: TextStyle(
+                              color: _best,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            labelResolver: (_) => 'Best day',
+                          ),
+                        ),
+                    ],
+                  ),
+                  lineTouchData: LineTouchData(
+                    touchTooltipData: LineTouchTooltipData(
+                      getTooltipItems: (touched) => touched.map((s) {
+                        // Tooltip only for the profit/loss line.
+                        if (s.barIndex != 0) return null;
+                        final i = s.spotIndex;
+                        if (i < 0 || i >= data.length) return null;
+                        final d = data[i];
+                        final pl = values[i];
+                        final price = d.marketPrice > 0
+                            ? '\nMarket price: ${_trim(d.marketPrice)} ${widget.priceUnit}'
+                            : '';
+                        return LineTooltipItem(
+                          'Age: ${d.batchAge} days\n'
+                          '${pl >= 0 ? 'Profit' : 'Loss'}: ${_money(pl.abs())}'
+                          '$price',
+                          const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  lineBarsData: [
+                    // 0: profit/loss
+                    LineChartBarData(
+                      spots: spots,
+                      isCurved: false, // a curved line can wrongly cross zero
+                      barWidth: 2.6,
+                      color: scheme.primary,
+                      isStrokeCapRound: true,
+                      dotData: FlDotData(show: spots.length <= 40),
+                      belowBarData: BarAreaData(
+                        show: true,
+                        color: _profit.withValues(alpha: 0.22),
+                        cutOffY: 0,
+                        applyCutOffY: true,
+                      ),
+                      aboveBarData: BarAreaData(
+                        show: true,
+                        color: _loss.withValues(alpha: 0.22),
+                        cutOffY: 0,
+                        applyCutOffY: true,
+                      ),
+                    ),
+                    // 1: market price (right-axis scale)
+                    if (hasPrice)
+                      LineChartBarData(
+                        spots: priceSpots,
+                        isCurved: false,
+                        barWidth: 2,
+                        color: _price,
+                        dashArray: [6, 4],
+                        dotData: const FlDotData(show: false),
                       ),
                   ],
                 ),
-                lineTouchData: LineTouchData(
-                  touchTooltipData: LineTouchTooltipData(
-                    getTooltipItems: (touched) => touched.map((s) {
-                      // শুধু লাভ/ক্ষতির লাইনের জন্য টুলটিপ
-                      if (s.barIndex != 0) return null;
-                      final i = s.spotIndex;
-                      if (i < 0 || i >= data.length) return null;
-                      final d = data[i];
-                      final pl = values[i];
-                      final price = d.marketPrice > 0
-                          ? '\nবাজারদর: ${_trim(d.marketPrice)} ${widget.priceUnit}'
-                          : '';
-                      return LineTooltipItem(
-                        'বয়স: ${d.batchAge} দিন\n'
-                        '${pl >= 0 ? 'লাভ' : 'ক্ষতি'}: ${_money(pl.abs())}'
-                        '$price',
-                        const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-                lineBarsData: [
-                  // 0: লাভ/ক্ষতি
-                  LineChartBarData(
-                    spots: spots,
-                    isCurved: false, // বাঁকা লাইন শূন্য রেখা ভুলভাবে পার করে
-                    barWidth: 2.6,
-                    color: scheme.primary,
-                    isStrokeCapRound: true,
-                    dotData: FlDotData(show: spots.length <= 40),
-                    belowBarData: BarAreaData(
-                      show: true,
-                      color: _profit.withValues(alpha: 0.22),
-                      cutOffY: 0,
-                      applyCutOffY: true,
-                    ),
-                    aboveBarData: BarAreaData(
-                      show: true,
-                      color: _loss.withValues(alpha: 0.22),
-                      cutOffY: 0,
-                      applyCutOffY: true,
-                    ),
-                  ),
-                  // 1: বাজারদর (ডান অক্ষের স্কেলে)
-                  if (hasPrice)
-                    LineChartBarData(
-                      spots: priceSpots,
-                      isCurved: false,
-                      barWidth: 2,
-                      color: _price,
-                      dashArray: [6, 4],
-                      dotData: const FlDotData(show: false),
-                    ),
-                ],
               ),
             ),
           ),
@@ -432,16 +509,18 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
             spacing: 14,
             runSpacing: 4,
             children: [
-              _swatch(_profit.withValues(alpha: 0.6), 'লাভ', muted),
-              _swatch(_loss.withValues(alpha: 0.6), 'ক্ষতি', muted),
+              _swatch(_profit.withValues(alpha: 0.6),
+                  'Profit (left axis)', muted),
+              _swatch(
+                  _loss.withValues(alpha: 0.6), 'Loss (left axis)', muted),
               if (hasPrice)
                 _dashed(
                   _price,
-                  'বাজারদর (${widget.priceUnit}) — ডান অক্ষ',
+                  'Market price (${widget.priceUnit}) — right axis',
                   muted,
                 ),
               if (data.length >= 3)
-                _swatch(_best, 'সেরা দিন', muted, w: 3, h: 12),
+                _swatch(_best, 'Best day', muted, w: 3, h: 12),
             ],
           ),
         ),
@@ -451,7 +530,8 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
 
   // ---------------- widgets ----------------
 
-  Widget _info(String label, String value, Color labelColor, Color valueColor) {
+  Widget _info(String label, String value, Color labelColor,
+      Color valueColor) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -507,7 +587,7 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
 
   // ---------------- helpers ----------------
 
-  /// 1, 2, 5 × 10^n ধাপের "সুন্দর" ব্যবধান (range / targetSteps বা তার বেশি)।
+  /// A "nice" 1, 2, 5 × 10^n step (>= range / targetSteps).
   static double _niceStep(double range, int targetSteps) {
     if (range <= 0 || !range.isFinite) return 1;
     final raw = range / targetSteps;
@@ -518,7 +598,7 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
     return nice * mag;
   }
 
-  /// 1 → 2 → 5 → 10 ক্রমে পরের ধাপ।
+  /// Next step in the 1 → 2 → 5 → 10 sequence.
   static double _nextNice(double step) {
     final exp = (math.log(step) / math.ln10).floor();
     final mag = math.pow(10, exp).toDouble();
@@ -532,13 +612,13 @@ class _FcrProfitChartState extends State<FcrProfitChart> {
     return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
   }
 
-  /// ডান অক্ষের লেবেল: ধাপ অনুযায়ী দশমিক সংখ্যা।
+  /// Right-axis label: decimals chosen by the price step.
   static String _fixed(double v, double step) {
     final d = step >= 1 ? 0 : (step >= 0.1 ? 1 : 2);
     return v.toStringAsFixed(d);
   }
 
-  /// বাম অক্ষের ছোট লেবেল: 1.5k, -2M
+  /// Small left-axis label: 1.5k, -2M
   static String _compact(double v) {
     final a = v.abs();
     final String body;
