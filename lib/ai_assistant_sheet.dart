@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'app_colors.dart';
 import 'services/ai_advisor_service.dart';
@@ -90,6 +91,9 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         setState(() => _streaming = buffer.toString());
         _toBottom();
       }
+    } catch (e) {
+      debugPrint('AI error: $e');
+      buffer.write('\n\n⚠️ উত্তর আনা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।');
     } finally {
       if (mounted) {
         setState(() {
@@ -165,7 +169,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       );
 
   Widget _body(AppColors colors) {
-    if (_messages.isEmpty && _streaming.isEmpty) {
+    if (_messages.isEmpty && _streaming.isEmpty && !_sending) {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -191,7 +195,8 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.all(14),
-      itemCount: _messages.length + (_streaming.isEmpty ? 0 : 1),
+      // উত্তর আসার আগেও লোডিং বাবল দেখানোর জন্য _sending ব্যবহার
+      itemCount: _messages.length + (_sending ? 1 : 0),
       itemBuilder: (context, i) {
         final isStreamingBubble = i >= _messages.length;
         final role = isStreamingBubble ? 'assistant' : _messages[i].role;
@@ -210,17 +215,41 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
               borderRadius: BorderRadius.circular(14),
               border: mine ? null : Border.all(color: colors.line),
             ),
-            child: Text(
-              text.isEmpty ? '…' : text,
-              style: TextStyle(
-                fontSize: 13.5,
-                height: 1.45,
-                color: mine ? colors.onBrand : colors.ink,
-              ),
-            ),
+            child: mine
+                ? SelectableText(
+                    text,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: colors.onBrand,
+                    ),
+                  )
+                : text.isEmpty
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : _markdownBubble(text, colors),
           ),
         );
       },
+    );
+  }
+
+  /// AI bubble — লেখা লাইন ভাঙবে, শুধু বড় টেবিল পাশে স্ক্রল হবে।
+  Widget _markdownBubble(String text, AppColors colors) {
+    return MarkdownBody(
+      data: text,
+      selectable: true,
+      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+        p: TextStyle(color: colors.ink, fontSize: 13.5, height: 1.45),
+        tableHead: TextStyle(
+            color: colors.ink, fontWeight: FontWeight.bold, fontSize: 13),
+        tableBody: TextStyle(color: colors.ink, fontSize: 12.5),
+        tableBorder: TableBorder.all(color: colors.line, width: 1),
+        tableColumnWidth: const IntrinsicColumnWidth(),
+      ),
     );
   }
 

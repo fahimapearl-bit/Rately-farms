@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'app_colors.dart';
 import 'supabase_config.dart';
@@ -93,7 +93,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   Future<void> _send(String text) async {
     final q = text.trim();
-    if (q.isEmpty || _sending) return;
+    // history লোড শেষ না হলে পাঠানো যাবে না, নইলে মেসেজ মুছে যেতে পারে
+    if (q.isEmpty || _sending || _loading) return;
 
     final token = _supabase.auth.currentSession?.accessToken;
     if (token == null) {
@@ -102,7 +103,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
     }
 
     final history = _msgs
-        .where((m) => m['role'] == 'user' || m['role'] == 'assistant')
+        .where((m) =>
+            (m['role'] == 'user' || m['role'] == 'assistant') &&
+            !(m['content'] ?? '').toString().startsWith('⚠️'))
         .toList()
         .reversed
         .take(10)
@@ -125,6 +128,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
     _activeClient = client;
 
     final buf = StringBuffer();
+    var failed = false;
     try {
       final request = http.Request('POST', Uri.parse(_endpoint))
         ..headers['content-type'] = 'application/json'
@@ -143,6 +147,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
         try {
           msg = (jsonDecode(body)['error'] ?? msg).toString();
         } catch (_) {}
+        failed = true;
         buf.write('⚠️ $msg');
       } else {
         await for (final chunk in streamedResponse.stream.transform(utf8.decoder)) {
@@ -151,9 +156,15 @@ class _AiChatScreenState extends State<AiChatScreen> {
           setState(() => _msgs.last['content'] = buf.toString());
           _toBottom();
         }
-        if (buf.isEmpty) buf.write('⚠️ AI is busy or out of credits. Please try again later.');
+        if (buf.isEmpty) {
+          failed = true;
+          buf.write('⚠️ AI is busy or out of credits. Please try again later.');
+        }
       }
     } catch (e) {
+      debugPrint('AI chat error: $e');
+      failed = true;
+      if (buf.isNotEmpty) buf.write('\n\n');
       buf.write('⚠️ No internet connection or server not reachable.');
     } finally {
       client.close();
@@ -166,7 +177,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
       _sending = false;
     });
 
-    if (!buf.toString().startsWith('⚠️')) {
+    // অসম্পূর্ণ বা ব্যর্থ উত্তর সেভ হবে না
+    if (!failed) {
       _save('assistant', buf.toString());
     }
     _toBottom();
@@ -216,9 +228,6 @@ class _AiChatScreenState extends State<AiChatScreen> {
     final t = DateTime.tryParse(m['created_at']?.toString() ?? '')?.toLocal();
     final txt = (m['content'] ?? '').toString();
 
-    // Streaming চলছে কিনা চেক (শেষ মেসেজ + এখনো পাঠানো হচ্ছে)
-    final isStreaming = !me && _sending && identical(m, _msgs.last);
-
     return Align(
       alignment: me ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -247,18 +256,19 @@ class _AiChatScreenState extends State<AiChatScreen> {
                           fontSize: 14,
                         ),
                       )
-                    // AI message → GptMarkdown
-                    : GptMarkdown(
-                        txt,
-                        style: TextStyle(
-                          color: colors.ink,
-                          fontSize: 14,
-                          height: 1.45,
+                    // AI message → MarkdownBody (flutter_markdown_plus)
+                    : MarkdownBody(
+                        data: txt,
+                        selectable: true,
+                        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                          p: TextStyle(color: colors.ink, fontSize: 14, height: 1.45),
+                          tableHead: TextStyle(
+                              color: colors.ink, fontWeight: FontWeight.bold, fontSize: 13),
+                          tableBody: TextStyle(color: colors.ink, fontSize: 12.5),
+                          tableBorder: TableBorder.all(color: colors.line, width: 1),
+                          // বড় টেবিল পাশে স্ক্রল হবে
+                          tableColumnWidth: const IntrinsicColumnWidth(),
                         ),
-                        isStreaming: isStreaming,
-                        onLinkTap: (url, title) {
-                          // চাইলে url_launcher দিয়ে লিংক ওপেন করতে পারো
-                        },
                       ),
             if (t != null)
               Padding(
@@ -293,7 +303,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
           IconButton(
             icon: const Icon(Icons.delete_sweep_outlined),
             tooltip: 'Clear chat',
-            onPressed: _clear,
+            // উত্তর আসার সময় মুছলে অ্যাপে error হতো
+            onPressed: _sending || _loading ? null : _clear,
           ),
         ],
       ),
@@ -330,7 +341,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: ActionChip(
                           label: Text(c, style: const TextStyle(fontSize: 12)),
-                          onPressed: _sending ? null : () => _send(c),
+                          onPressed: _sending || _loading ? null : () => _send(c),
                         ),
                       ))
                   .toList(),
@@ -362,7 +373,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
                       backgroundColor: colors.accent,
                       foregroundColor: colors.card,
                     ),
-                    onPressed: _sending ? null : () => _send(_input.text),
+                    onPressed: _sending || _loading ? null : () => _send(_input.text),
                     icon: _sending
                         ? SizedBox(
                             width: 18,
