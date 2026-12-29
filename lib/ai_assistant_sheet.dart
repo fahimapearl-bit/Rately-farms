@@ -173,11 +173,6 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(
-            'এই স্ক্রিনের আসল ডেটা দেখে উত্তর দেবো — কোনো অনুমান নয়।',
-            style: TextStyle(color: colors.inkAlt, fontSize: 13),
-          ),
-          const SizedBox(height: 16),
           Wrap(
             spacing: 8,
             runSpacing: 8,
