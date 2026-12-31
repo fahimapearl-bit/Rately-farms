@@ -402,7 +402,12 @@ class _DailyRecordPageNewState extends State<DailyRecordPageNew> {
       // Owned + assigned batches (RLS scopes the rows).
       final access = await loadAccessibleBatches(_supabase);
 
-      final list = access.batches;
+      // Closed batch বাদ; পুরনো record edit করলে সেই batch থাকবে।
+      final list = access.batches
+          .where((b) =>
+              (b['status'] ?? 'Active').toString().toLowerCase() == 'active' ||
+              b['id'].toString() == widget.initialBatchId)
+          .toList();
       _permissions = access.permissions;
 
       if (!mounted) return;
